@@ -1,0 +1,212 @@
+name: Snapshot Module Reusable Workflow
+
+# Controls when the action will run.
+on:
+  workflow_call:
+    inputs:
+      base-branch:
+        description: 'The base branch to merge into (main)'
+        type: string
+        required: false
+        default: ''
+      ic-branch:
+        description: 'The temporary integration branch to create (ic)'
+        type: string
+        required: false
+        default: ''
+      dev-branch:
+        description: 'The branch to pull in (dev)'
+        type: string
+        required: false
+        default: ''
+      pr-label:
+        description: 'The label(s) to apply to the generated PR'
+        type: string
+        required: false
+        default: ''
+      version-numbers:
+        description: 'The pending version/tag info, as a JSON object'
+        type: string
+        required: false
+        default: '{}'
+
+permissions:
+  issues: write
+  contents: write
+  pull-requests: write
+  actions: write
+
+env:
+  BASE_BRANCH: ${{ inputs.base-branch || 'main' }}
+  DEV_BRANCH: ${{ inputs.dev-branch || github.event.repository.default_branch }}
+  PR_LABEL: ${{ inputs.pr-label }}
+  GH_REPO: ${{ github.repository }}
+  GH_HOST: github.com
+  GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+  BASELINE: ${{ fromJSON(inputs.version-numbers).baseline }}
+  MAJOR_VERSION: ${{ fromJSON(inputs.version-numbers).major }}
+  MINOR_VERSION: ${{ fromJSON(inputs.version-numbers).minor }}
+  REVISION: ${{ fromJSON(inputs.version-numbers).rev }}
+  BUILD_NUMBER: ${{ fromJSON(inputs.version-numbers).build }}
+
+jobs:
+  snapshot-module:
+    name: Snapshot CFS submodule
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Determine IC branch
+        env:
+          IC_BRANCH_IN: ${{ inputs.ic-branch }}
+        run: |
+          DATE_TAG=$(date +%Y%m%d)
+          if [ -z "${IC_BRANCH_IN}" ]
+          then
+            IC_BRANCH=ic-${DATE_TAG}
+          else
+            IC_BRANCH=${IC_BRANCH_IN}
+          fi
+          echo "IC_BRANCH=${IC_BRANCH}" >> ${GITHUB_ENV}
+          echo "DATE_TAG=${DATE_TAG}" >> ${GITHUB_ENV}
+
+      - name: Checkout Source
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository }}
+          submodules: false
+          ref: ${{ env.BASE_BRANCH }}
+          token: ${{ env.GH_TOKEN }}
+
+      - name: Fetch dev branch
+        run: git fetch origin --no-tags --unshallow refs/heads/${BASE_BRANCH}:ref-${BASE_BRANCH} refs/heads/${DEV_BRANCH}:${DEV_BRANCH}
+
+      - name: Create integration branch
+        run: git checkout -b ${IC_BRANCH} ref-${BASE_BRANCH}
+
+      - name: Set up git user info
+        run: |
+          git config --global user.email "actions@${GH_HOST}"
+          git config --global user.name "Github Action"
+
+      - name: Merge dev branch into integration candidate
+        run: |
+          cat << EOF > ${RUNNER_TEMP}/commit-msg.txt
+          IC: $(date +%Y-%m-%d) development snapshot
+
+          Automatically generated code snapshot
+            - development branch: ${DEV_BRANCH}
+            - target branch: ${BASE_BRANCH}
+          EOF
+          # Most of the time this should be a FF merge, but not
+          # doing as FF so we can put a snapshot commit msg on it
+          # There must not be conflicts, if there are, then this cannot be done automatically.
+          git merge --no-ff -F ${RUNNER_TEMP}/commit-msg.txt ${DEV_BRANCH}
+
+      - name: Find version header file(s)
+        run: >
+          find . -type f -name '*version.h' | 
+          grep -v 'ut-stubs' | 
+          tee "${RUNNER_TEMP}/version-files.list"
+
+      - name: Update Baseline
+        if: env.BASELINE != ''
+        run: >
+          cat "${RUNNER_TEMP}/version-files.list" | 
+          xargs -r sed -i -r -e "s/^(#define \S+_BASELINE\s+).*$/\1\"${BASELINE}\"/"
+
+      - name: Update Major Version
+        if: env.MAJOR_VERSION != ''
+        run: > 
+          cat "${RUNNER_TEMP}/version-files.list" | 
+          xargs -r sed -i -r -e "s/^(#define \S+_MAJOR_VERSION\s+).*$/\1${MAJOR_VERSION}/"
+
+      - name: Update Minor Version
+        if: env.MINOR_VERSION != ''
+        run: >
+          cat "${RUNNER_TEMP}/version-files.list" | 
+          xargs -r sed -i -r -e "s/^(#define \S+_MINOR_VERSION\s+).*$/\1${MINOR_VERSION}/"
+
+      - name: Update Revision
+        if: env.REVISION != ''
+        run: >
+          cat "${RUNNER_TEMP}/version-files.list" | 
+          xargs -r sed -i -r -e "s/^(#define \S+_REVISION\s+).*$/\1${REVISION}/"
+
+      - name: Update Build Number
+        if: env.BUILD_NUMBER != ''
+        run: >
+          cat "${RUNNER_TEMP}/version-files.list" | 
+          xargs -r sed -i -r -e "s/^(#define \S+_BUILD_NUMBER\s+).*$/\1${BUILD_NUMBER}/"
+
+      - name: Check for changes
+        if: inputs.version-numbers != ''
+        env:
+          VERSION_NUMBERS: ${{ inputs.version-numbers }}
+        run: |
+            cat << EOF > ${RUNNER_TEMP}/commit-msg.txt
+            IC: $(date +%Y-%m-%d) version update
+
+            Automatically generated version number update
+            EOF
+            echo "${VERSION_NUMBERS}" | jq . | grep '^ ' >> ${RUNNER_TEMP}/commit-msg.txt
+            git status
+            if ! git diff --quiet; then
+              git commit -a -F ${RUNNER_TEMP}/commit-msg.txt
+            else
+              echo "No differences found, no commit needed"
+            fi
+
+      - name: Push IC branch
+        run: |
+          # Do not force-push direct to the base branch
+          if [ "${IC_BRANCH}" == "${BASE_BRANCH}" ]
+          then
+            FORCE_FLAG=""
+          else
+            FORCE_FLAG="+"
+          fi
+          git push origin "${FORCE_FLAG}${IC_BRANCH}"
+
+      # Note that "gh pr create" will fail if a PR already exists
+      - name: Check for existing pull request
+        if: env.IC_BRANCH != env.BASE_BRANCH
+        run: |
+          gh pr list --base "${BASE_BRANCH}" --head "${IC_BRANCH}" --json number,title > ${RUNNER_TEMP}/pull-request.json
+          if [ "$(jq length ${RUNNER_TEMP}/pull-request.json)" -gt 0 ]; then
+            echo "Found existing PR:"
+            cat ${RUNNER_TEMP}/pull-request.json
+          else
+            rm ${RUNNER_TEMP}/pull-request.json
+          fi
+
+      - name: Create PR
+        if: env.IC_BRANCH != env.BASE_BRANCH
+        env:
+          PR_LABEL_IN: ${{ inputs.pr-label }}
+          GH_REPO: ${{ github.repository }}
+          GH_ACTOR: ${{ github.actor }}
+          VERSION_NUMBERS: ${{ inputs.version-numbers }}
+        run: |
+          cat << EOF > ${RUNNER_TEMP}/pull-req-msg.txt
+          IC: $(date +%Y-%m-%d) development snapshot
+
+          Automatically generated code snapshot
+            - development branch: ${DEV_BRANCH}
+            - target branch: ${BASE_BRANCH}
+          EOF
+          if [ -n "${VERSION_NUMBERS}" ]
+          then
+            echo "Includes version number update:" >> ${RUNNER_TEMP}/pull-req-msg.txt
+            echo "${VERSION_NUMBERS}" | jq . | grep '^ ' >> ${RUNNER_TEMP}/pull-req-msg.txt
+          fi
+          if [ -z "${PR_LABEL_IN}" ]
+          then
+            LABEL_OPTS=""
+          else
+            LABEL_OPTS="-l ${PR_LABEL_IN}"
+          fi
+          if [ -e ${RUNNER_TEMP}/pull-request.json ]; then
+            echo "Pull request already exists: ${{ github.server_url }}/${GH_REPO}/pull/$(jq '.[0].number' ${RUNNER_TEMP}/pull-request.json)"
+          else
+            gh pr create -R "${GH_REPO}" -a "${GH_ACTOR}" -B "${BASE_BRANCH}" -H "${IC_BRANCH}" --title "${DATE_TAG} development snapshot" ${LABEL_OPTS} -F "${RUNNER_TEMP}/pull-req-msg.txt"
+          fi
