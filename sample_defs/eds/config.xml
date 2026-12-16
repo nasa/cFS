@@ -127,6 +127,7 @@
     <Define name="MAX_FILTERS_PER_PEER" value="8" />
     <Define name="ADDR_SZ" value="48" />
     <Define name="IDENT_LEN" value="48" />
+    <Define name="REMAP_TABLE_SIZE" value="256" />
   </Package>
 
   <Package name="CFE_ES" shortDescription="Executive Services">
