@@ -18,8 +18,9 @@ all_lcov: $(OBJDIR)/coverage_$(COVERAGE_MODE).info
 	genhtml "$(<)" --branch-coverage --output-directory "$(OBJDIR)/lcov"
 	@/bin/echo -e "\n\nCoverage Report Link: file://$(abspath $(OBJDIR))/lcov/index.html\n"
 
+# Keep .gcno files, which are produced at compile time and needed for the next report.
 clean_lcov:
-	find "$(OBJDIR)" -type f -name '*.info' -o -name '*.gcno' -o -name '*.gcda' -print0 | xargs -0 rm -f
+	find "$(OBJDIR)" -type f \( -name 'coverage_*.info' -o -name '*.gcda' \) -exec rm -f {} +
 	rm -f "$(OBJDIR)/all_tests_complete.stamp"
 	rm -rf "$(OBJDIR)/lcov"
 
