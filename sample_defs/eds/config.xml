@@ -43,10 +43,6 @@
     <Define name="RTS_BUFF_SIZE" value="150" />
   </Package>
 
-  <Package name="MM">
-    <Define name="MAX_UNINTERRUPTIBLE_DATA" value="200" />
-  </Package>
-
   <Package name="CF" shortDescription="CF configurable items">
     <Define name="NUM_CHANNELS" value="2" />
     <Define name="NAK_MAX_SEGMENTS" value="58" />
@@ -120,6 +116,18 @@
     <Define name="DWELL_TABLE_SIZE" value="25" />
     <Define name="ENFORCE_DWORD_ALIGN" value="1" />
     <Define name="SIGNATURE_OPTION" value="1" />
+  </Package>
+
+  <Package name="SBN">
+    <Define name="MOD_STATUS_MSG_SZ" value="128" />
+    <Define name="MAX_SUBS_PER_PEER" value="256" />
+    <Define name="MAX_MOD_NAME_LEN" value="16" />
+    <Define name="MAX_MOD_CNT" value="8" />
+    <Define name="MAX_PEER_CNT" value="16" />
+    <Define name="MAX_FILTERS_PER_PEER" value="8" />
+    <Define name="ADDR_SZ" value="48" />
+    <Define name="IDENT_LEN" value="48" />
+    <Define name="REMAP_TABLE_SIZE" value="256" />
   </Package>
 
   <Package name="CFE_ES" shortDescription="Executive Services">
@@ -236,7 +244,7 @@
       </LongDescription>
     </Define>
 
-    <Define name="ES_MAX_APPLICATIONS" value="16">
+    <Define name="ES_MAX_APPLICATIONS" value="32">
       <LongDescription>
         \cfeescfg Mission Max Apps in a message
 
@@ -568,7 +576,7 @@
     </Define>
 
 
-    <Define name="CORE_API_MAX_FILE_LEN" value="20">
+    <Define name="CORE_API_MAX_FILE_LEN" value="32">
     <LongDescription>
       \cfemissioncfg cFE Maximum length for filenames within data exchange structures
 
@@ -624,7 +632,7 @@
       </LongDescription>
     </Define>
 
-    <Define name="CORE_API_MAX_API_LEN" value="20">
+    <Define name="CORE_API_MAX_API_LEN" value="32">
       <LongDescription>
         \cfemissioncfg cFE Maximum length for API names within data exchange structures
 

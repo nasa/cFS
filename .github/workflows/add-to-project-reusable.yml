@@ -4,86 +4,201 @@ on:
   workflow_call:
     inputs:
       project-url:
-        description: 'URL of the GitHub project to add items to'
+        description: 'URL of the GitHub project to add items to (Default for Team members)'
         required: false
         type: string
         # Default project is NASA cFS Development
         default: 'https://github.com/orgs/nasa/projects/72'
 
 jobs:
-  add-to-project:
-    name: Add issue or pull request to project
+  check-team-membership:
+    name: Determine Target Project(s)
     runs-on: ubuntu-latest
+    outputs:
+      target_project_urls: ${{ steps.check.outputs.target_project_urls }}
+      is_team_member: ${{ steps.check.outputs.is_team_member }}
+    steps:
+      - name: Check Team Membership and Set Project(s)
+        id: check
+        uses: actions/github-script@v9
+        env:
+          DEFAULT_PROJECT_URL: ${{ inputs.project-url }}
+        with:
+          github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}
+          script: |
+            const org = context.repo.owner;
+            const team_slug = 'cfs';
+            const payload = context.payload;
+
+            // Determine the author of the issue or PR
+            let username = null;
+            if (payload.issue) {
+              username = payload.issue.user.login;
+            } else if (payload.pull_request) {
+              username = payload.pull_request.user.login;
+            } else {
+              username = context.actor;
+            }
+
+            console.log(`Checking if ${username} is in ${org}/${team_slug}`);
+
+            let isMember = false;
+            try {
+              const response = await github.rest.teams.getMembershipForUserInOrg({
+                org: org,
+                team_slug: team_slug,
+                username: username,
+              });
+
+              if (response.status === 200 && response.data.state === 'active') {
+                isMember = true;
+              }
+            } catch (error) {
+              if (error.status === 404) {
+                console.log(`User ${username} is not a member of team ${team_slug}.`);
+              } else {
+                console.log(`API Error checking team membership: ${error.message}`);
+              }
+            }
+
+            // Initialize array with the default project
+            let targetUrls = [process.env.DEFAULT_PROJECT_URL];
+
+            if (isMember) {
+              console.log(`Author is on the team. Routing to default project: ${targetUrls[0]}`);
+            } else {
+              // If not on the team, also add the cFS Community Tracker (project 74)
+              const externalUrl = process.env.DEFAULT_PROJECT_URL.replace(
+                /\/projects\/\d+/,
+                '/projects/74'
+              );
+              targetUrls.push(externalUrl);
+              console.log(`Author is NOT on the team. Routing to projects: ${targetUrls.join(', ')}`);
+            }
+
+            // Output JSON array for the matrix strategy
+            core.setOutput('target_project_urls', JSON.stringify(targetUrls));
+            core.setOutput('is_team_member', isMember);
+
+  add-to-project:
+    needs: check-team-membership
+    name: Add item to project(s)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project_url: ${{ fromJSON(needs.check-team-membership.outputs.target_project_urls) }}
     steps:
       - uses: actions/add-to-project@v2
         with:
-          project-url: ${{ inputs.project-url }}
+          project-url: ${{ matrix.project_url }}
           github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}
 
-      - name: Add pull request to current sprint as to do
+      - name: Configure Project Fields (Sprint & Status)
         uses: actions/github-script@v9
-        if: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.draft == false }}
+        if: ${{ github.event_name == 'issues' || (github.event_name == 'pull_request_target' && github.event.pull_request.draft == false) }}
         env:
-          PROJECT_URL: ${{ inputs.project-url }}
+          PROJECT_URL: ${{ matrix.project_url }}
+          DEFAULT_PROJECT_URL: ${{ inputs.project-url }}
+          IS_TEAM_MEMBER: ${{ needs.check-team-membership.outputs.is_team_member }}
         with:
           github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}
           script: |
             const projectUrl = process.env.PROJECT_URL;
-            const pr = context.payload.pull_request;
-            const prId = pr.node_id;
+            const defaultProjectUrl = process.env.DEFAULT_PROJECT_URL;
+            const isTeamMember = process.env.IS_TEAM_MEMBER === 'true';
+            const isIssue = context.eventName === 'issues';
 
-            // Extract organization and project number from URL
-            // Format: https://developer.nasa.gov/orgs/{org}/projects/{number}
-            const urlMatch = projectUrl.match(/orgs\/([^\/]+)\/projects\/(\d+)/);
-            if (!urlMatch) {
-              core.setFailed(`Invalid project URL format: ${projectUrl}`);
+            let contentId;
+            if (isIssue) {
+              contentId = context.payload.issue.node_id;
+              console.log(`Configuring fields for Issue #${context.payload.issue.number}`);
+            } else {
+              contentId = context.payload.pull_request.node_id;
+              console.log(`Configuring fields for PR #${context.payload.pull_request.number}`);
+            }
+
+            // Extract organization and project number from URLs
+            const urlMatch = projectUrl.match(/orgs\/([^/]+)\/projects\/(\d+)/);
+            const defaultMatch = defaultProjectUrl.match(/orgs\/([^/]+)\/projects\/(\d+)/);
+
+            if (!urlMatch || !defaultMatch) {
+              core.setFailed('Invalid project URL format.');
               return;
             }
 
             const orgName = urlMatch[1];
-            const projectNumber = parseInt(urlMatch[2]);
+            const projectNumber = parseInt(urlMatch[2], 10);
+            const defaultProjectNumber = parseInt(defaultMatch[2], 10);
 
-            // Get project ID and field configurations dynamically
-            const projectData = await github.graphql(`
-              query($org: String!, $number: Int!) {
-                organization(login: $org) {
-                  projectV2(number: $number) {
-                    id
-                    title
-                    sprintField: field(name: "Sprint") {
-                      ... on ProjectV2IterationField {
+            const isDefaultProject = projectNumber === defaultProjectNumber;
+            const isTrackerProject = !isDefaultProject;
+
+            // Only request the Sprint field for the default project.
+            // Project 74 (Community Tracker) does not have a Sprint field.
+            const projectQuery = isDefaultProject
+              ? `
+                  query($org: String!, $number: Int!) {
+                    organization(login: $org) {
+                      projectV2(number: $number) {
                         id
-                        name
-                        configuration {
-                          iterations {
+                        title
+                        sprintField: field(name: "Sprint") {
+                          ... on ProjectV2IterationField {
                             id
-                            title
-                            startDate
-                            duration
-                          }
-                          completedIterations {
-                            id
-                            title
-                            startDate
-                            duration
+                            name
+                            configuration {
+                              iterations {
+                                id
+                                title
+                                startDate
+                                duration
+                              }
+                              completedIterations {
+                                id
+                                title
+                                startDate
+                                duration
+                              }
+                            }
                           }
                         }
-                      }
-                    }
-                    statusField: field(name: "Status") {
-                      ... on ProjectV2SingleSelectField {
-                        id
-                        name
-                        options {
-                          id
-                          name
+                        statusField: field(name: "Status") {
+                          ... on ProjectV2SingleSelectField {
+                            id
+                            name
+                            options {
+                              id
+                              name
+                            }
+                          }
                         }
                       }
                     }
                   }
-                }
-              }
-            `, {
+                `
+              : `
+                  query($org: String!, $number: Int!) {
+                    organization(login: $org) {
+                      projectV2(number: $number) {
+                        id
+                        title
+                        statusField: field(name: "Status") {
+                          ... on ProjectV2SingleSelectField {
+                            id
+                            name
+                            options {
+                              id
+                              name
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                `;
+
+            const projectData = await github.graphql(projectQuery, {
               org: orgName,
               number: projectNumber
             });
@@ -95,122 +210,188 @@ jobs:
 
             const project = projectData.organization.projectV2;
             const projectId = project.id;
-            const sprintField = project.sprintField;
+            const sprintField = isDefaultProject ? project.sprintField : null;
             const statusField = project.statusField;
 
-            if (!sprintField) {
-              core.setFailed(`Sprint field not found in project`);
-              return;
-            }
+            // Find the issue or PR in the target project.
+            // Retry briefly because add-to-project may not be immediately visible.
+            let targetItem = null;
+            const maxAttempts = 5;
 
-            if (!statusField) {
-              core.setFailed(`Status field not found in project`);
-              return;
-            }
-
-            // Find the Todo option in Status field
-            const todoOption = statusField.options.find(opt => opt.name === 'Todo');
-            if (!todoOption) {
-              core.setFailed(`Todo option not found in Status field`);
-              return;
-            }
-
-            // Combine active and completed iterations
-            const allIterations = [
-              ...(sprintField.configuration.iterations || []),
-              ...(sprintField.configuration.completedIterations || [])
-            ];
-
-            if (allIterations.length === 0) {
-              core.setFailed('No iterations found in Sprint field');
-              return;
-            }
-
-            // Find current iteration
-            const today = new Date();
-            const currentIteration = allIterations.find(iter => {
-              const start = new Date(iter.startDate);
-              const end = new Date(start);
-              end.setDate(start.getDate() + iter.duration);
-              return today >= start && today <= end;
-            });
-
-            if (!currentIteration) {
-              core.setFailed("No current iteration found.");
-              return;
-            }
-
-            // Add PR to the project
-            const addItem = await github.graphql(`
-              mutation($projectId: ID!, $contentId: ID!) {
-                addProjectV2ItemById(input: {
-                  projectId: $projectId,
-                  contentId: $contentId
-                }) {
-                  item {
-                    id
+            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+              const itemQuery = await github.graphql(`
+                query($contentId: ID!) {
+                  node(id: $contentId) {
+                    ... on PullRequest {
+                      projectItems(first: 100) {
+                        nodes {
+                          id
+                          project {
+                            id
+                          }
+                        }
+                      }
+                    }
+                    ... on Issue {
+                      projectItems(first: 100) {
+                        nodes {
+                          id
+                          project {
+                            id
+                          }
+                        }
+                      }
+                    }
                   }
                 }
+              `, {
+                contentId
+              });
+
+              const projectItems = itemQuery.node?.projectItems?.nodes || [];
+              targetItem = projectItems.find(item => item.project.id === projectId);
+
+              if (targetItem) {
+                break;
               }
-            `, {
-              projectId,
-              contentId: prId
-            });
 
-            const itemId = addItem.addProjectV2ItemById.item.id;
+              if (attempt < maxAttempts) {
+                console.log(`Project item not visible yet (attempt ${attempt}/${maxAttempts}). Retrying...`);
+                await new Promise(resolve => setTimeout(resolve, 2000));
+              }
+            }
 
-            console.log(`PR added to project with item ID: ${itemId}`);
+            if (!targetItem) {
+              core.setFailed(`Could not find the item in project ${projectNumber} after adding it.`);
+              return;
+            }
 
-            // Set iteration field to current iteration
-            await github.graphql(`
-              mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $iterationId: String!) {
-                updateProjectV2ItemFieldValue(input: {
-                  projectId: $projectId,
-                  itemId: $itemId,
-                  fieldId: $fieldId,
-                  value: {
-                    iterationId: $iterationId
-                  }
-                }) {
-                  projectV2Item {
-                    id
+            const itemId = targetItem.id;
+            console.log(`Successfully found item in project ${projectNumber}. Item ID: ${itemId}`);
+
+            let targetStatus = null;
+            let shouldAssignSprint = false;
+
+            if (isIssue && !isTeamMember) {
+              // Non-team issues:
+              // Default project: no status or sprint.
+              // Tracker project: Triage.
+              if (isTrackerProject) targetStatus = 'Triage';
+            } else if (isIssue && isTeamMember) {
+              // Team issues: default project, no status or sprint.
+            } else if (!isIssue && !isTeamMember) {
+              // Non-team ready PRs:
+              // Default project: Todo, no sprint.
+              // Tracker project: Triage, no sprint.
+              if (isDefaultProject) targetStatus = 'Todo';
+              if (isTrackerProject) targetStatus = 'Triage';
+            } else if (!isIssue && isTeamMember) {
+              // Team ready PRs:
+              // Default project: Todo and current sprint.
+              if (isDefaultProject) {
+                targetStatus = 'Todo';
+                shouldAssignSprint = true;
+              }
+            }
+
+            // Set Status when required.
+            if (targetStatus) {
+              if (!statusField) {
+                core.setFailed(`Status field not found in project ${projectNumber}`);
+                return;
+              }
+
+              const statusOption = statusField.options.find(
+                option => option.name.toLowerCase() === targetStatus.toLowerCase()
+              );
+
+              if (!statusOption) {
+                core.setFailed(`"${targetStatus}" option not found in Status field for project ${projectNumber}`);
+                return;
+              }
+
+              await github.graphql(`
+                mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
+                  updateProjectV2ItemFieldValue(input: {
+                    projectId: $projectId,
+                    itemId: $itemId,
+                    fieldId: $fieldId,
+                    value: {
+                      singleSelectOptionId: $optionId
+                    }
+                  }) {
+                    projectV2Item {
+                      id
+                    }
                   }
                 }
+              `, {
+                projectId,
+                itemId,
+                fieldId: statusField.id,
+                optionId: statusOption.id
+              });
+
+              console.log(`Set item status to ${targetStatus} in project ${projectNumber}`);
+            } else {
+              console.log(`No status assignment for this item in project ${projectNumber}.`);
+            }
+
+            // Only the default project supports sprint assignment.
+            if (isDefaultProject && shouldAssignSprint && sprintField) {
+              const allIterations = [
+                ...(sprintField.configuration.iterations || []),
+                ...(sprintField.configuration.completedIterations || [])
+              ];
+
+              if (allIterations.length === 0) {
+                console.log('No iterations found in Sprint field.');
+                return;
               }
-            `, {
-              projectId,
-              itemId,
-              fieldId: sprintField.id,
-              iterationId: currentIteration.id
-            });
 
-            console.log(`Set PR to iteration: ${currentIteration.title}`);
+              const today = new Date();
+              const currentIteration = allIterations.find(iteration => {
+                const start = new Date(`${iteration.startDate}T00:00:00Z`);
+                const end = new Date(start);
+                end.setUTCDate(end.getUTCDate() + iteration.duration);
 
-            // Set status to "Todo"
-            await github.graphql(`
-              mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
-                updateProjectV2ItemFieldValue(input: {
-                  projectId: $projectId,
-                  itemId: $itemId,
-                  fieldId: $fieldId,
-                  value: {
-                    singleSelectOptionId: $optionId
-                  }
-                }) {
-                  projectV2Item {
-                    id
+                return today >= start && today < end;
+              });
+
+              if (!currentIteration) {
+                console.log('No current iteration found. Skipping sprint assignment.');
+                return;
+              }
+
+              await github.graphql(`
+                mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $iterationId: String!) {
+                  updateProjectV2ItemFieldValue(input: {
+                    projectId: $projectId,
+                    itemId: $itemId,
+                    fieldId: $fieldId,
+                    value: {
+                      iterationId: $iterationId
+                    }
+                  }) {
+                    projectV2Item {
+                      id
+                    }
                   }
                 }
-              }
-            `, {
-              projectId,
-              itemId,
-              fieldId: statusField.id,
-              optionId: todoOption.id
-            });
+              `, {
+                projectId,
+                itemId,
+                fieldId: sprintField.id,
+                iterationId: currentIteration.id
+              });
 
-            console.log("Set PR status to Todo");
+              console.log(`Set item to sprint iteration: ${currentIteration.title}`);
+            } else {
+              console.log(`No sprint assignment for this item in project ${projectNumber}.`);
+            }
 
+  # PRs moved to draft by non-cFS members OR cFS members:
+  # Remove from the default project's sprint only.
   remove-draft-pr-from-sprint:
     if: ${{ github.event_name == 'pull_request_target' && github.event.action == 'converted_to_draft' }}
     name: Remove draft PR from current sprint
@@ -227,19 +408,17 @@ jobs:
             const pr = context.payload.pull_request;
             const prNodeId = pr.node_id;
 
-            console.log(`PR #${pr.number} is now draft, checking if it needs to be removed from sprint`);
+            console.log(`PR #${pr.number} is now draft. Checking the default project sprint.`);
 
-            // Extract organization and project number from URL
-            const urlMatch = projectUrl.match(/orgs\/([^\/]+)\/projects\/(\d+)/);
+            const urlMatch = projectUrl.match(/orgs\/([^/]+)\/projects\/(\d+)/);
             if (!urlMatch) {
               core.setFailed(`Invalid project URL format: ${projectUrl}`);
               return;
             }
 
             const orgName = urlMatch[1];
-            const projectNumber = parseInt(urlMatch[2]);
+            const projectNumber = parseInt(urlMatch[2], 10);
 
-            // Get project ID and Sprint field ID
             const projectData = await github.graphql(`
               query($org: String!, $number: Int!) {
                 organization(login: $org) {
@@ -263,11 +442,18 @@ jobs:
               return;
             }
 
-            const projectId = projectData.organization.projectV2.id;
-            const iterationFieldId = projectData.organization.projectV2.sprintField.id;
+            const project = projectData.organization.projectV2;
+            const projectId = project.id;
+
+            // Safety check if the Sprint field was deleted.
+            if (!project.sprintField) {
+              console.log('No Sprint field found in the default project. Nothing to remove.');
+              return;
+            }
+
+            const iterationFieldId = project.sprintField.id;
 
             try {
-              // Find the PR in the project
               let hasNextPage = true;
               let cursor = null;
               let foundPrItem = null;
@@ -296,7 +482,7 @@ jobs:
                                 }
                               }
                             }
-                            fieldValues(first: 20) {
+                            fieldValues(first: 50) {
                               nodes {
                                 ... on ProjectV2ItemFieldIterationValue {
                                   field {
@@ -322,14 +508,12 @@ jobs:
                 const items = result.node.items.nodes;
                 console.log(`Checking batch of ${items.length} items for PR #${pr.number}`);
 
-                // Look for the PR
                 foundPrItem = items.find(item =>
-                  item.content &&
-                  item.content.id === prNodeId
+                  item.content && item.content.id === prNodeId
                 );
 
                 if (foundPrItem) {
-                  console.log(`Found PR #${pr.number} in project items`);
+                  console.log(`Found PR #${pr.number} in project items.`);
                   break;
                 }
 
@@ -338,23 +522,21 @@ jobs:
               }
 
               if (!foundPrItem) {
-                console.log(`PR #${pr.number} not found in project items - nothing to update`);
+                console.log(`PR #${pr.number} not found in default project. Nothing to update.`);
                 return;
               }
 
-              // Check if PR is assigned to an iteration
               const iterationField = foundPrItem.fieldValues.nodes.find(
                 value => value.field && value.field.id === iterationFieldId
               );
 
               if (!iterationField || !iterationField.iterationId) {
-                console.log(`PR #${pr.number} is not assigned to any sprint iteration`);
+                console.log(`PR #${pr.number} is not assigned to a sprint iteration.`);
                 return;
               }
 
-              console.log(`PR #${pr.number} is currently assigned to iteration: ${iterationField.title}`);
+              console.log(`PR #${pr.number} is assigned to iteration: ${iterationField.title}`);
 
-              // Clear the iteration field (set to null)
               await github.graphql(`
                 mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!) {
                   clearProjectV2ItemFieldValue(input: {
@@ -374,8 +556,6 @@ jobs:
               });
 
               console.log(`Successfully removed PR #${pr.number} from sprint iteration: ${iterationField.title}`);
-
             } catch (error) {
-              console.log(`Error removing PR from sprint:`, error.message);
-              console.log(`Details:`, JSON.stringify(error, null, 2));
+              core.setFailed(`Error removing PR from sprint: ${error.message}`);
             }
