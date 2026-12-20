@@ -1,0 +1,23 @@
+# (D2.4) A crate is Rust's unit of compilation: a library or a program with
+# its own Cargo.toml. A workspace is a folder of crates that share one build
+# directory and one Cargo.lock, the file that records exactly which versions
+# were used. We have one crate today and will add more. "resolver" picks the
+# newer algorithm for working out dependency versions, which every new
+# project should use. Profile settings are only read from the workspace root,
+# which is why they sit in this file and not in the crate's own.
+[workspace]
+members = ["analyzer_core"]
+resolver = "2"
+
+# (D2.5) When something goes wrong in Rust code, "panic" is what happens. The
+# usual reaction is to unwind the stack and clean up, which needs a runtime
+# we do not have inside a cFS app. "abort" means: stop right there. It is
+# also smaller and has no hidden code paths, which is what we want on board.
+# "release" is the optimised build that cFS will link, "dev" is what a plain
+# cargo build gives you while experimenting.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = 2

@@ -1,0 +1,9 @@
+# (D2.11) rustup is the program that installs and switches Rust compilers (get
+# it from rustup.rs). A "toolchain" is one compiler plus cargo, the build
+# tool, and rustfmt. The default toolchain on a machine can be anything, a nightly build
+# included. Pinning the channel here means everybody who builds this
+# folder gets the same compiler, and nothing we write needs unstable features.
+# If you do not have it yet, rustup fetches it on the first build (it needs
+# the network once), or install it yourself with: rustup toolchain install stable
+[toolchain]
+channel = "stable"

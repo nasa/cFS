@@ -1,4 +1,5 @@
 #include "analyzer_app.h"
+#include "analyzer_core.h"
 #include "analyzer_eventids.h"
 
 /* (D1.6) The one global of the app. Everything the app remembers lives in
@@ -38,12 +39,16 @@ static int32 ANALYZER_Init(void)
     /* (D1.9) Black Box's library is loaded before any app starts, so its
      * ring is already there. Asking how many records it holds is the
      * smallest possible proof that we can reach it from this app. */
+    /* (D2.3) analyzer_core_version is written in Rust, but from here it is
+     * an ordinary function: the header declares it, the linker finds it in
+     * the Rust library. Nothing in this line says which language answers. */
     /* (D1.10) The cast is there because printf-style formats are exact: %u
      * wants an unsigned int, BLACKBOX_LIB_Count returns the cFS type uint32,
      * and the compiler (with -Werror) refuses to guess that they are the same. */
     CFE_EVS_SendEvent(ANALYZER_INIT_INF_EID,
                       CFE_EVS_EventType_INFORMATION,
-                      "Analyzer started, Black Box holds %u records",
+                      "Analyzer started, core version %u, Black Box holds %u records",
+                      (unsigned)analyzer_core_version(),
                       (unsigned)BLACKBOX_LIB_Count());
     return CFE_SUCCESS;
 }
