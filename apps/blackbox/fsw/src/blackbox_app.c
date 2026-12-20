@@ -4,6 +4,12 @@
 #define BLACKBOX_PIPE_DEPTH        32
 #define BLACKBOX_DEFAULT_MSG_LIMIT 4
 
+/* (16.2) The limit is how many copies of one message ID the bus will queue
+ * for us at a time. Commands arrive one by one, so 4 is plenty. Boot is a
+ * burst of events from every app at once, so for events we ask for more. The
+ * pipe itself must be deep enough to hold that many too. */
+#define BLACKBOX_EVENT_MSG_LIMIT 32
+
 BLACKBOX_Data_t BLACKBOX_Data;
 
 /* (8.7) Subscribing is done three times, and every time we want the same
@@ -89,7 +95,7 @@ static int32 BLACKBOX_SubscribeAll(void)
      * and have no idea we are listening. */
     if (status == CFE_SUCCESS)
     {
-        status = BLACKBOX_Subscribe(CFE_EVS_LONG_EVENT_MSG_MID, BLACKBOX_DEFAULT_MSG_LIMIT);
+        status = BLACKBOX_Subscribe(CFE_EVS_LONG_EVENT_MSG_MID, BLACKBOX_EVENT_MSG_LIMIT);
     }
 
     return status;
@@ -147,6 +153,29 @@ static int32 BLACKBOX_Init(void)
     return CFE_SUCCESS;
 }
 
+/* (16.3) How do we know what we never received? The sender numbers every
+ * message of one kind 0, 1, 2 ... in order (the "sequence count" in the
+ * header). If we see 41 and then 44, two messages were lost on the way to
+ * us. The count is only 14 bits wide and wraps, so the subtraction is masked
+ * to keep the answer right across the wrap. */
+static void BLACKBOX_CountDropped(const CFE_SB_Buffer_t *buf)
+{
+    CFE_MSG_SequenceCount_t seq = 0;
+
+    if (CFE_MSG_GetSequenceCount(&buf->Msg, &seq) != CFE_SUCCESS)
+    {
+        return;
+    }
+
+    /* (16.4) The very first message has nothing to compare with. */
+    if (BLACKBOX_Data.HaveSequence)
+    {
+        BLACKBOX_Data.EventsDropped += (uint32)((seq - BLACKBOX_Data.LastSequence - 1) & 0x3FFF);
+    }
+    BLACKBOX_Data.LastSequence = seq;
+    BLACKBOX_Data.HaveSequence = true;
+}
+
 /* (5.2) Turn the raw EVS message into one of our own records. We copy
  * instead of keeping the pointer, because the buffer belongs to the
  * Software Bus and may be reused as soon as we read the next message. */
@@ -191,6 +220,7 @@ static void BLACKBOX_HandleMessage(const CFE_SB_Buffer_t *buf)
         return;
     }
 
+    BLACKBOX_CountDropped(buf);
     BLACKBOX_Decode(buf, &rec);
     BLACKBOX_Data.EventsSeen++;
     if (!BLACKBOX_Data.Frozen && BLACKBOX_ShouldRecord(&rec))

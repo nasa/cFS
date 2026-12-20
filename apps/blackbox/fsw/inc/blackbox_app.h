@@ -25,6 +25,9 @@ typedef struct
     uint32           TriggerSequence; /* (15.1) record that started a capture, 0 when idle */
     uint32           PostRemaining;   /* records still to collect before the capture is saved */
     uint8            AutoSaves;
+    uint32           EventsDropped;
+    uint16           LastSequence;
+    bool             HaveSequence;
     BLACKBOX_HkTlm_t HkTlm;
 } BLACKBOX_Data_t;
 
