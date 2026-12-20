@@ -1,4 +1,4 @@
-use crate::text::LineBuf;
+use analyzer_logic::text::LineBuf;
 use core::ffi::c_char;
 
 // (D8.6) Event ids 20 and up are sent from Rust. C uses 1 to 19, see

@@ -1,4 +1,4 @@
-use crate::text::LineBuf;
+use analyzer_logic::text::LineBuf;
 use core::ffi::c_char;
 
 // (D7.3) The other direction. Rust has been called by C all along, and now

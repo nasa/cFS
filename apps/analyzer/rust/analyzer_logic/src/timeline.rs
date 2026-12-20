@@ -15,6 +15,13 @@ pub fn find_trigger(records: &[Record], rules: &Rules, burst: &Option<Burst>) ->
     records.iter().rposition(|r| is_trouble(r, rules))
 }
 
+// (D11.6) How much of the story to tell: five records of lead-up and eight
+// of aftermath. Black Box keeps eight after a trigger as well, which is why
+// the numbers match. They moved here from ffi.rs when a second user, the
+// ground tool, needed them too.
+pub const BEFORE: usize = 5;
+pub const AFTER: usize = 8;
+
 // (D7.12) A window is a range of positions in the recording, not a copy of the
 // records. Copying fourteen records would be cheap too, but a range cannot
 // disagree with the recording about what happened.

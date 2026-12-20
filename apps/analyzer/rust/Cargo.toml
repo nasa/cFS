@@ -6,7 +6,16 @@
 # project should use. Profile settings are only read from the workspace root,
 # which is why they sit in this file and not in the crate's own.
 [workspace]
-members = ["analyzer_core"]
+# (D11.1) Three crates now. analyzer_logic is the thinking and has no
+# connection to cFS at all. analyzer_core is the border: it adds everything
+# that touches C and is what cFS links. bbdump is the ground tool, which
+# needs the thinking but must not drag the border along.
+# We first tried to keep one crate and switch the flight-only parts off with a
+# cargo feature. It cannot work: cargo builds every crate type for a
+# dependency, so the static library's "panic_handler" collided with std's own
+# ("duplicate lang item panic_impl"). Splitting the crates is the fix, and it
+# has a second payoff: the logic can be tested on a laptop with no C around.
+members = ["analyzer_logic", "analyzer_core", "bbdump"]
 resolver = "2"
 
 # (D2.5) When something goes wrong in Rust code, "panic" is what happens. The

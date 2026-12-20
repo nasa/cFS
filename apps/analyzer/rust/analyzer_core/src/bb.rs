@@ -1,4 +1,4 @@
-use crate::record::Record;
+use analyzer_logic::record::Record;
 
 // (D4.4) Black Box's library lives in C, in a different file, loaded by cFE
 // before we start. "extern" says: this function exists, somewhere else, and

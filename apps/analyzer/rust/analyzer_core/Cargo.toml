@@ -12,3 +12,8 @@ edition = "2021"
 # crates (and our tests) use.
 [lib]
 crate-type = ["staticlib", "rlib"]
+
+# (D11.2) The logic crate, by path. Cargo links it into the static library, so
+# cFS still sees one .a file.
+[dependencies]
+analyzer_logic = { path = "../analyzer_logic" }

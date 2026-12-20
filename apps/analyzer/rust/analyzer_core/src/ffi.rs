@@ -1,11 +1,12 @@
-use crate::analysis::{self, Findings, Rules};
 use crate::bb;
 use crate::events;
-use crate::record::{Record, APP_LEN};
-use crate::report::{self, ConsoleSink, FileSink};
-use crate::rules;
-use crate::text::LineBuf;
-use crate::timeline;
+use crate::sinks::{self, ConsoleSink, FileSink};
+use analyzer_logic::analysis::{self, Findings, Rules};
+use analyzer_logic::record::{Record, APP_LEN};
+use analyzer_logic::report;
+use analyzer_logic::rules;
+use analyzer_logic::text::LineBuf;
+use analyzer_logic::timeline;
 use core::fmt::Write;
 
 // (D4.8) The border, seen from the Rust side. C hands us raw pointers,
@@ -79,11 +80,6 @@ pub const REPORT_WRITTEN: i32 = 1;
 pub const REPORT_SKIPPED: i32 = 2;
 pub const REPORT_FAILED: i32 = -1; // used when OSAL gave no number of its own
 
-// (D7.5) Five records of lead-up and eight of aftermath. Black Box keeps
-// eight after a trigger as well, which is why the numbers match.
-const TIMELINE_BEFORE: usize = 5;
-const TIMELINE_AFTER: usize = 8;
-
 // (D5.21) The last byte of every name we hand to C stays zero, so C can print
 // it as a string without any further checks. (D6.11) Three places needed it
 // by now, so it became a function.
@@ -124,7 +120,7 @@ fn summarize(records: &[Record], findings: &Findings) -> Summary {
         copy_name(&mut summary.repeat_app, &repeat.app);
     }
     if let Some(trigger) = findings.trigger {
-        let win = timeline::window(records.len(), trigger, TIMELINE_BEFORE, TIMELINE_AFTER);
+        let win = timeline::window(records.len(), trigger, timeline::BEFORE, timeline::AFTER);
         summary.trigger_sequence = records[trigger].sequence;
         summary.window_records = (win.end - win.start) as u32;
     }
@@ -140,7 +136,7 @@ fn summarize(records: &[Record], findings: &Findings) -> Summary {
 // and we write, or Err(status) and we fall back. "return" leaves the function
 // early, and everything that reaches the end of the match is a failure.
 fn file_incident(records: &[Record], findings: &Findings, trigger: usize) -> i32 {
-    let win = timeline::window(records.len(), trigger, TIMELINE_BEFORE, TIMELINE_AFTER);
+    let win = timeline::window(records.len(), trigger, timeline::BEFORE, timeline::AFTER);
     let mut path = LineBuf::<64>::new();
     let _ = write!(path, "/ram/incident_{:06}.txt", records[trigger].sequence);
 
@@ -156,7 +152,7 @@ fn file_incident(records: &[Record], findings: &Findings, trigger: usize) -> i32
                 events::send(events::INCIDENT_EID, events::INFORMATION, &mut note);
                 return REPORT_WRITTEN;
             }
-            report::remove(&mut path);
+            sinks::remove(&mut path);
             let _ = write!(note, "Incident report could not be written, file removed");
             events::send(events::REPORT_ERR_EID, events::ERROR, &mut note);
             return REPORT_FAILED;
