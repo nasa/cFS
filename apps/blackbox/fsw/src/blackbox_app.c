@@ -5,35 +5,6 @@
 
 BLACKBOX_Data_t BLACKBOX_Data;
 
-/* (6.1) The simplest memory there is: a fixed array and a counter. Sixteen
- * is small on purpose, so we hit the limit within one boot and can see what
- * happens when the memory is full. It is also how this app will always get
- * its memory: Power of 10 rule 3 and JPL rule 5 forbid malloc after startup,
- * because a heap can fragment and run out at the worst moment, hours into a
- * mission. An array of known size either fits or it does not, and you
- * find out on the ground. */
-#define BLACKBOX_MAX_RECORDS 16
-
-static BLACKBOX_Record_t BLACKBOX_Records[BLACKBOX_MAX_RECORDS];
-static uint32            BLACKBOX_Count;
-
-/* (6.2) Put one record at the end, if there is still room. */
-static void BLACKBOX_Store(const BLACKBOX_Record_t *rec)
-{
-    if (BLACKBOX_Count < BLACKBOX_MAX_RECORDS)
-    {
-        BLACKBOX_Records[BLACKBOX_Count] = *rec;
-        BLACKBOX_Count++;
-    }
-    else
-    {
-        /* (6.3) Full. Throwing the newest away is the worst choice for a
-         * recorder, since the newest events are the ones near the crash.
-         * We will fix this in the next step. */
-        OS_printf("BLACKBOX: full, lost [%s/%u]\n", rec->App, (unsigned)rec->EventID);
-    }
-}
-
 /* (4.2) Init does the one-time setup and returns a status instead of
  * deciding what to do about a failure. The caller decides. */
 static int32 BLACKBOX_Init(void)
@@ -139,7 +110,8 @@ void BLACKBOX_AppMain(void)
         {
             BLACKBOX_Decode(buf, &rec);
 
-            BLACKBOX_Store(&rec);
+            /* (7.1) The app no longer owns the memory. It only hands records over. */
+            (void)BLACKBOX_LIB_Add(&rec); /* (7.2) result unused for now: JPL rule 14 wants that said out loud */
         }
         else if (status != CFE_SB_TIME_OUT)
         {
