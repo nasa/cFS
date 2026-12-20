@@ -5,6 +5,7 @@
 #include "cfe_msgids.h"
 #include "cfe_evs_msg.h"
 #include <string.h>
+#include <stdio.h>
 #include "blackbox_lib.h"
 #include "blackbox_msgs.h"
 #include "blackbox_tbl.h"
@@ -21,6 +22,9 @@ typedef struct
     uint32           EventsSeen;
     bool             Frozen;
     CFE_TBL_Handle_t ConfigHandle;
+    uint32           TriggerSequence; /* (15.1) record that started a capture, 0 when idle */
+    uint32           PostRemaining;   /* records still to collect before the capture is saved */
+    uint8            AutoSaves;
     BLACKBOX_HkTlm_t HkTlm;
 } BLACKBOX_Data_t;
 
@@ -32,6 +36,8 @@ void BLACKBOX_ProcessCommand(const CFE_SB_Buffer_t *buf);
 /* (11.2) The table check and the recording rules live in blackbox_filter.c. */
 int32 BLACKBOX_ValidateConfig(void *table);
 bool  BLACKBOX_ShouldRecord(const BLACKBOX_Record_t *rec);
+bool  BLACKBOX_ReadConfig(BLACKBOX_Config_t *copy);
+void  BLACKBOX_WatchForTrigger(const BLACKBOX_Record_t *rec, uint32 sequence);
 
 /* (13.1) Writing the recording to disk lives in blackbox_save.c. Files may
  * only go into this directory, see the reason in blackbox_save.c. */

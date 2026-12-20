@@ -123,6 +123,7 @@ static void BLACKBOX_SendHousekeeping(const CFE_SB_Buffer_t *buf)
         hk->RecordCount    = (uint16)BLACKBOX_LIB_Count();
         hk->EventsSeen     = BLACKBOX_Data.EventsSeen;
         hk->Frozen         = BLACKBOX_Data.Frozen;
+        hk->AutoSaves      = BLACKBOX_Data.AutoSaves;
 
         /* (8.14) Timestamp it, then put it on the bus. TransmitMsg copies the
          * data, so reusing the same struct next time is fine. */

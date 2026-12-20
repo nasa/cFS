@@ -195,7 +195,9 @@ static void BLACKBOX_HandleMessage(const CFE_SB_Buffer_t *buf)
     BLACKBOX_Data.EventsSeen++;
     if (!BLACKBOX_Data.Frozen && BLACKBOX_ShouldRecord(&rec))
     {
-        (void)BLACKBOX_LIB_Add(&rec);
+        uint32 seq = BLACKBOX_LIB_Add(&rec);
+
+        BLACKBOX_WatchForTrigger(&rec, seq);
     }
 }
 

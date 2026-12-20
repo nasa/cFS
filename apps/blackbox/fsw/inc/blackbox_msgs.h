@@ -45,8 +45,9 @@ typedef struct
     uint8  ErrorCounter;
     uint16 RecordCount;
     uint32 EventsSeen;
-    uint8  Frozen;   /* (10.3) 1 while recording is stopped */
-    uint8  Spare[3]; /* keeps the whole thing a multiple of four bytes */
+    uint8  Frozen;    /* (10.3) 1 while recording is stopped */
+    uint8  AutoSaves; /* (15.2) files written by a trigger since the last reset */
+    uint8  Spare[2];  /* keeps the whole thing a multiple of four bytes */
 } BLACKBOX_HkPayload_t;
 
 typedef struct

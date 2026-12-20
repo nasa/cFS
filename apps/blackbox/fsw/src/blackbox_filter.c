@@ -37,14 +37,14 @@ int32 BLACKBOX_ValidateConfig(void *table)
     return CFE_SUCCESS;
 }
 
-/* (11.10) Look at the table for one decision, then hand it back. While we
- * hold the address, cFE will not swap the table under our feet. */
-bool BLACKBOX_ShouldRecord(const BLACKBOX_Record_t *rec)
+/* (15.3) Take a private copy of the settings. Two places need them now, and
+ * a copy means the table's address is held for a few instructions instead
+ * of for a whole decision. */
+bool BLACKBOX_ReadConfig(BLACKBOX_Config_t *copy)
 {
-    BLACKBOX_Config_t *cfg  = NULL;
-    bool               keep = true;
+    BLACKBOX_Config_t *cfg = NULL;
 
-    if (rec == NULL)
+    if (copy == NULL)
     {
         return false;
     }
@@ -53,18 +53,88 @@ bool BLACKBOX_ShouldRecord(const BLACKBOX_Record_t *rec)
      * table was updated since last time, and the address is still good. */
     if ((int32)CFE_TBL_GetAddress((void **)&cfg, BLACKBOX_Data.ConfigHandle) < 0)
     {
+        return false;
+    }
+
+    *copy = *cfg;
+    (void)CFE_TBL_ReleaseAddress(BLACKBOX_Data.ConfigHandle);
+    return true;
+}
+
+/* (11.10) Is this event worth keeping? */
+bool BLACKBOX_ShouldRecord(const BLACKBOX_Record_t *rec)
+{
+    BLACKBOX_Config_t cfg;
+
+    if (rec == NULL)
+    {
+        return false;
+    }
+
+    if (!BLACKBOX_ReadConfig(&cfg))
+    {
         return true; /* with no settings, recording too much beats recording nothing */
     }
 
-    if (rec->Type < cfg->MinType)
+    if (rec->Type < cfg.MinType)
     {
-        keep = false;
+        return false;
     }
-    else if (cfg->IgnoreApp[0] != '\0' && strncmp(rec->App, cfg->IgnoreApp, sizeof(rec->App)) == 0)
+    if (cfg.IgnoreApp[0] != '\0' && strncmp(rec->App, cfg.IgnoreApp, sizeof(rec->App)) == 0)
     {
-        keep = false;
+        return false;
+    }
+    return true;
+}
+
+/* (15.4) The heart of the black box. A serious event does not save the file
+ * right away: the events just after a fault are as useful as the ones before
+ * it, so we keep recording for PostTrigger more records, then save. */
+void BLACKBOX_WatchForTrigger(const BLACKBOX_Record_t *rec, uint32 sequence)
+{
+    BLACKBOX_Config_t cfg;
+    char              name[OS_MAX_PATH_LEN];
+
+    /* (15.5) Sequence 0 means the library refused the record. Nothing was
+     * recorded, so there is nothing to count or to trigger on. */
+    if (rec == NULL || sequence == 0 || !BLACKBOX_ReadConfig(&cfg))
+    {
+        return;
     }
 
-    CFE_TBL_ReleaseAddress(BLACKBOX_Data.ConfigHandle);
-    return keep;
+    if (BLACKBOX_Data.TriggerSequence == 0)
+    {
+        /* (15.6) Idle: is this record the one that starts a capture? */
+        if (rec->Type < cfg.TriggerType)
+        {
+            return;
+        }
+        BLACKBOX_Data.TriggerSequence = sequence;
+        BLACKBOX_Data.PostRemaining   = cfg.PostTrigger;
+        CFE_EVS_SendEvent(BLACKBOX_TRIGGER_INF_EID,
+                          CFE_EVS_EventType_INFORMATION,
+                          "Black Box: trigger from %s event %u, saving after %u more records",
+                          rec->App,
+                          (unsigned)rec->EventID,
+                          (unsigned)cfg.PostTrigger);
+    }
+    else if (BLACKBOX_Data.PostRemaining > 0)
+    {
+        /* (15.7) Capturing: count down. A second error in this window does not
+         * start a new capture, it is simply part of this one. */
+        BLACKBOX_Data.PostRemaining--;
+    }
+
+    if (BLACKBOX_Data.PostRemaining == 0)
+    {
+        /* (15.8) The name is built from the sequence number of the record that
+         * caused the capture, so two captures never share a file. snprintf
+         * cuts the text off instead of running past the array. */
+        snprintf(name, sizeof(name), BLACKBOX_SAVE_DIR "bb_%06u.bin", (unsigned)BLACKBOX_Data.TriggerSequence);
+        if (BLACKBOX_SaveToFile(name, BLACKBOX_Data.TriggerSequence) == OS_SUCCESS)
+        {
+            BLACKBOX_Data.AutoSaves++;
+        }
+        BLACKBOX_Data.TriggerSequence = 0;
+    }
 }
