@@ -13,4 +13,4 @@ target_include_directories(blackbox PUBLIC fsw/inc)
 add_cfe_app_dependency(blackbox blackbox_lib)
 
 # (11.1) Turns fsw/tables/blackbox_tbl.c into blackbox_config.tbl and installs it with the app.
-add_cfe_tables(blackbox fsw/tables/blackbox_tbl.c)
+add_cfe_tables(blackbox fsw/tables/blackbox_tbl.c fsw/tables/blackbox_tbl_errors.c)

@@ -215,6 +215,11 @@ void BLACKBOX_AppMain(void)
      * status changes. */
     while (CFE_ES_RunLoop(&BLACKBOX_Data.RunStatus))
     {
+        /* (12.1) Tables are never changed behind our back. The ground can
+         * load a new one, but it only becomes active when we call Manage, at a
+         * moment we choose. This is where the validation function runs too. */
+        CFE_TBL_Manage(BLACKBOX_Data.ConfigHandle);
+
         /* (4.6) Wait up to a second for a message. The timeout is what lets
          * ES stop us politely: without it we would sit here forever and
          * never look at RunStatus again. */
