@@ -10,6 +10,12 @@ typedef struct
 {
     uint32          RunStatus;
     CFE_SB_PipeId_t Pipe;
+
+    /* (D4.1) The copy of the ring that Rust fills in. Twelve kilobytes is too
+     * much for a task stack, so it lives here, in the app's own memory. Init
+     * zeroes the whole struct, which also makes this buffer initialised, one of
+     * the things Rust needs to be true before it may look at it. */
+    BLACKBOX_Record_t Snapshot[BLACKBOX_LIB_CAPACITY];
 } ANALYZER_Data_t;
 
 extern ANALYZER_Data_t ANALYZER_Data;

@@ -6,6 +6,8 @@
 // attribute that applies to the whole crate, and cfg_attr means "only when".
 #![cfg_attr(not(test), no_std)]
 
+pub mod bb;
+pub mod ffi;
 // (D3.3) A module is one file of the crate. This line pulls src/record.rs in,
 // and "pub" lets other crates and C see what it exports.
 pub mod record;
