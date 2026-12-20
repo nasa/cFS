@@ -2,6 +2,9 @@
 #define BLACKBOX_APP_H
 
 #include "cfe.h"
+#include "cfe_msgids.h"
+#include "cfe_evs_msg.h"
+#include <string.h>
 #include "blackbox_lib.h"
 
 /* (4.1) Everything the app remembers between two turns of the loop lives in
