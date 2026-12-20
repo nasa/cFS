@@ -1,4 +1,5 @@
 #include "analyzer_app.h"
+#include <stddef.h>
 #include "analyzer_core.h"
 #include "analyzer_eventids.h"
 
@@ -34,6 +35,20 @@ static int32 ANALYZER_Init(void)
                           "Analyzer: cannot create pipe, 0x%08lX",
                           (unsigned long)status);
         return status;
+    }
+
+    /* (D3.2) Before anything reads a record through Rust, ask whether Rust
+     * sees the same record as we do. If somebody changes the C struct and
+     * forgets the Rust one, we stop at start-up with a clear message,
+     * instead of reading garbage a week later. */
+    if (!analyzer_layout_ok(sizeof(BLACKBOX_Record_t),
+                            offsetof(BLACKBOX_Record_t, App),
+                            offsetof(BLACKBOX_Record_t, Text)))
+    {
+        CFE_EVS_SendEvent(ANALYZER_LAYOUT_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Analyzer: C and Rust disagree about the Black Box record, not starting");
+        return CFE_STATUS_EXTERNAL_RESOURCE_FAIL;
     }
 
     /* (D1.9) Black Box's library is loaded before any app starts, so its
