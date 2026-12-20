@@ -1,0 +1,77 @@
+#include "analyzer_app.h"
+#include "analyzer_eventids.h"
+
+/* (D1.6) The one global of the app. Everything the app remembers lives in
+ * this struct, defined in analyzer_app.h, exactly as in Black Box (chapter C4). */
+ANALYZER_Data_t ANALYZER_Data;
+
+static int32 ANALYZER_Init(void)
+{
+    int32 status;
+
+    /* (D1.7) Zero everything first. Later the struct will hold a 12 kilobyte
+     * copy of Black Box's records, and Rust will read from it, so "everything
+     * starts as zero" is a promise we will lean on. */
+    memset(&ANALYZER_Data, 0, sizeof(ANALYZER_Data));
+    ANALYZER_Data.RunStatus = CFE_ES_RunStatus_APP_RUN;
+
+    status = CFE_EVS_Register(NULL, 0, CFE_EVS_EventFilter_BINARY);
+    if (status != CFE_SUCCESS)
+    {
+        CFE_ES_WriteToSysLog("ANALYZER: could not register with EVS, 0x%08lX\n", (unsigned long)status);
+        return status;
+    }
+
+    /* (D1.8) A pipe is the mailbox the Software Bus delivers our messages
+     * to, sixteen deep here (chapter C3). Nothing is subscribed to it yet,
+     * so nothing will arrive until a later commit asks for messages. */
+    status = CFE_SB_CreatePipe(&ANALYZER_Data.Pipe, 16, "ANALYZER_PIPE");
+    if (status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(ANALYZER_PIPE_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Analyzer: cannot create pipe, 0x%08lX",
+                          (unsigned long)status);
+        return status;
+    }
+
+    /* (D1.9) Black Box's library is loaded before any app starts, so its
+     * ring is already there. Asking how many records it holds is the
+     * smallest possible proof that we can reach it from this app. */
+    /* (D1.10) The cast is there because printf-style formats are exact: %u
+     * wants an unsigned int, BLACKBOX_LIB_Count returns the cFS type uint32,
+     * and the compiler (with -Werror) refuses to guess that they are the same. */
+    CFE_EVS_SendEvent(ANALYZER_INIT_INF_EID,
+                      CFE_EVS_EventType_INFORMATION,
+                      "Analyzer started, Black Box holds %u records",
+                      (unsigned)BLACKBOX_LIB_Count());
+    return CFE_SUCCESS;
+}
+
+void ANALYZER_AppMain(void)
+{
+    CFE_SB_Buffer_t *buf;
+    int32            status;
+
+    if (ANALYZER_Init() != CFE_SUCCESS)
+    {
+        ANALYZER_Data.RunStatus = CFE_ES_RunStatus_APP_ERROR;
+    }
+
+    /* (D1.11) Nothing subscribed yet, so nothing will arrive. The loop is
+     * still the real one: it wakes once a second so ES can stop us. */
+    while (CFE_ES_RunLoop(&ANALYZER_Data.RunStatus))
+    {
+        status = CFE_SB_ReceiveBuffer(&buf, ANALYZER_Data.Pipe, 1000);
+        if (status != CFE_SUCCESS && status != CFE_SB_TIME_OUT)
+        {
+            CFE_EVS_SendEvent(ANALYZER_PIPE_ERR_EID,
+                              CFE_EVS_EventType_ERROR,
+                              "Analyzer: pipe read failed, 0x%08lX, app will exit",
+                              (unsigned long)status);
+            ANALYZER_Data.RunStatus = CFE_ES_RunStatus_APP_ERROR;
+        }
+    }
+
+    CFE_ES_ExitApp(ANALYZER_Data.RunStatus);
+}
