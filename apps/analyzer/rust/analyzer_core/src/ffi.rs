@@ -1,4 +1,4 @@
-use crate::analysis;
+use crate::analysis::{self, Rules};
 use crate::bb;
 use crate::record::{Record, APP_LEN};
 
@@ -36,15 +36,24 @@ pub extern "C" fn analyzer_snapshot(buf: *mut Record, capacity: u32) -> u32 {
 // 4 + 4 + 4 + 20 = 32, and 32 is a multiple of four, so no padding sneaks in.
 // The C twin of this struct is ANALYZER_Summary_t in analyzer_core.h, and
 // both sides assert the size. Keep fields in the same order in both.
+// (D6.10) The findings joined it: 4 + 20 for the burst, 4 + 2 + 2 + 20 for the
+// repeat, and the spare pair of bytes is there so that the sum is a multiple
+// of four and nobody has to guess whether the compiler added padding.
 #[repr(C)]
 pub struct Summary {
     pub records: u32,
     pub errors: u32,
     pub worst_errors: u32,
     pub worst_app: [u8; APP_LEN],
+    pub burst_count: u32,
+    pub burst_app: [u8; APP_LEN],
+    pub repeat_count: u32,
+    pub repeat_event: u16,
+    pub spare: u16,
+    pub repeat_app: [u8; APP_LEN],
 }
 
-const _: () = assert!(core::mem::size_of::<Summary>() == 32);
+const _: () = assert!(core::mem::size_of::<Summary>() == 84);
 
 // (D5.19) Results are plain numbers, the way C functions report them: zero is
 // fine, anything else says what went wrong. The same names exist in
@@ -53,14 +62,26 @@ pub const OK: i32 = 0;
 pub const ERR_ARGUMENT: i32 = -1;
 pub const ERR_EMPTY: i32 = -2;
 
+// (D5.21) The last byte of every name we hand to C stays zero, so C can print
+// it as a string without any further checks. (D6.11) Three places needed it
+// by now, so it became a function.
+fn copy_name(to: &mut [u8; APP_LEN], from: &[u8; APP_LEN]) {
+    to[..APP_LEN - 1].copy_from_slice(&from[..APP_LEN - 1]);
+}
+
 // (D5.20) The main entry point. C passes in a buffer to use as scratch space, a
 // place for the answer, and gets back a number. Why does Rust fill in a struct
 // through a pointer instead of returning it? A C function returns one value,
 // and the way a whole struct is returned differs between compilers, so
 // handing in the address of the result is the portable way across the border.
 #[no_mangle]
-pub extern "C" fn analyzer_analyze(buf: *mut Record, capacity: u32, out: *mut Summary) -> i32 {
-    if out.is_null() {
+pub extern "C" fn analyzer_analyze(
+    buf: *mut Record,
+    capacity: u32,
+    rules: *const Rules,
+    out: *mut Summary,
+) -> i32 {
+    if out.is_null() || rules.is_null() {
         return ERR_ARGUMENT;
     }
 
@@ -74,19 +95,39 @@ pub extern "C" fn analyzer_analyze(buf: *mut Record, capacity: u32, out: *mut Su
     // time the slice is shared (read only), so "from_raw_parts" and not
     // "from_raw_parts_mut".
     let records = unsafe { core::slice::from_raw_parts(buf, count) };
-    let scores = analysis::score(records);
+    // SAFETY: not null (checked above), and the caller promises it points to
+    // a Rules it owns. We copy it, so no reference outlives this call.
+    let rules = unsafe { *rules };
+    // (D6.12) "*rules" reads the struct the pointer points to, which is the one
+    // unsafe operation here. Because Rules is Copy, the read makes a private
+    // copy, and from the next line on we work with a normal Rust value.
+    let scores = analysis::score(records, &rules);
 
     let mut summary = Summary {
         records: count as u32,
         errors: scores.total,
         worst_errors: 0,
         worst_app: [0; APP_LEN],
+        burst_count: 0,
+        burst_app: [0; APP_LEN],
+        repeat_count: 0,
+        repeat_event: 0,
+        spare: 0,
+        repeat_app: [0; APP_LEN],
     };
     if let Some(worst) = scores.worst() {
         summary.worst_errors = worst.errors;
-        // (D5.21) The last byte stays zero, so C can print this as a string
-        // without any further checks.
-        summary.worst_app[..APP_LEN - 1].copy_from_slice(&worst.app[..APP_LEN - 1]);
+        copy_name(&mut summary.worst_app, &worst.app);
+    }
+
+    if let Some(burst) = analysis::find_burst(records, &rules) {
+        summary.burst_count = burst.count;
+        copy_name(&mut summary.burst_app, &burst.app);
+    }
+    if let Some(repeat) = analysis::find_repeat(records, &rules) {
+        summary.repeat_count = repeat.count;
+        summary.repeat_event = repeat.event_id;
+        copy_name(&mut summary.repeat_app, &repeat.app);
     }
 
     // SAFETY: `out` is not null, and the caller promises it points to a

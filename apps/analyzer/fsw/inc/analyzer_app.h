@@ -10,10 +10,11 @@
  * exactly like Black Box does it. */
 typedef struct
 {
-    uint32          RunStatus;
-    CFE_SB_PipeId_t Pipe;
-    uint8           CommandCounter;
-    uint8           ErrorCounter;
+    uint32           RunStatus;
+    CFE_SB_PipeId_t  Pipe;
+    uint8            CommandCounter;
+    uint8            ErrorCounter;
+    ANALYZER_Rules_t Rules;
 
     /* (D4.1) The copy of the ring that Rust fills in. Twelve kilobytes is too
      * much for a task stack, so it lives here, in the app's own memory. Init

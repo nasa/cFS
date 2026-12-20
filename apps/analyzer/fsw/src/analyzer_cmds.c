@@ -41,7 +41,7 @@ static void ANALYZER_Analyze(const CFE_SB_Buffer_t *buf)
         return;
     }
 
-    status = analyzer_analyze(ANALYZER_Data.Snapshot, BLACKBOX_LIB_CAPACITY, &summary);
+    status = analyzer_analyze(ANALYZER_Data.Snapshot, BLACKBOX_LIB_CAPACITY, &ANALYZER_Data.Rules, &summary);
     if (status == ANALYZER_OK)
     {
         ANALYZER_Data.CommandCounter++;
@@ -63,6 +63,19 @@ static void ANALYZER_Analyze(const CFE_SB_Buffer_t *buf)
                               (unsigned)summary.Errors,
                               summary.WorstApp,
                               (unsigned)summary.WorstErrors);
+        }
+
+        /* (D6.4) A pattern is only worth a line when there is one. */
+        if (summary.BurstCount > 0 || summary.RepeatCount > 0)
+        {
+            CFE_EVS_SendEvent(ANALYZER_FINDING_INF_EID,
+                              CFE_EVS_EventType_INFORMATION,
+                              "Analyzer: burst of %u from %s, event %u from %s seen %u times",
+                              (unsigned)summary.BurstCount,
+                              summary.BurstApp,
+                              (unsigned)summary.RepeatEvent,
+                              summary.RepeatApp,
+                              (unsigned)summary.RepeatCount);
         }
     }
     else

@@ -17,6 +17,14 @@ static int32 ANALYZER_Init(void)
     memset(&ANALYZER_Data, 0, sizeof(ANALYZER_Data));
     ANALYZER_Data.RunStatus = CFE_ES_RunStatus_APP_RUN;
 
+    /* (D6.3) Until the rules come from a table, these are the rules: an error
+     * is trouble, five from one app within ten seconds is a burst, and the
+     * same event four times is a repeat. */
+    ANALYZER_Data.Rules.MinType      = 3;
+    ANALYZER_Data.Rules.BurstCount   = 5;
+    ANALYZER_Data.Rules.BurstSeconds = 10;
+    ANALYZER_Data.Rules.RepeatCount  = 4;
+
     status = CFE_EVS_Register(NULL, 0, CFE_EVS_EventFilter_BINARY);
     if (status != CFE_SUCCESS)
     {

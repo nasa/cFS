@@ -36,15 +36,33 @@ typedef struct
     uint32 Errors;
     uint32 WorstErrors;
     char   WorstApp[BLACKBOX_APP_NAME_LEN]; /* always ends in a zero byte */
+    uint32 BurstCount;                      /* (D6.1) 0 when there was no burst */
+    char   BurstApp[BLACKBOX_APP_NAME_LEN];
+    uint32 RepeatCount; /* 0 when nothing repeated */
+    uint16 RepeatEvent;
+    uint16 Spare;
+    char   RepeatApp[BLACKBOX_APP_NAME_LEN];
 } ANALYZER_Summary_t;
 
-CompileTimeAssert(sizeof(ANALYZER_Summary_t) == 32, ANALYZER_Summary_t_is_32_bytes);
+CompileTimeAssert(sizeof(ANALYZER_Summary_t) == 84, ANALYZER_Summary_t_is_84_bytes);
+
+/* (D6.2) What counts as trouble, and how much of it makes a pattern. Rust
+ * reads this struct, C owns it. */
+typedef struct
+{
+    uint16 MinType;
+    uint16 BurstCount;
+    uint16 BurstSeconds;
+    uint16 RepeatCount;
+} ANALYZER_Rules_t;
+
+CompileTimeAssert(sizeof(ANALYZER_Rules_t) == 8, ANALYZER_Rules_t_is_8_bytes);
 
 #define ANALYZER_OK           0
 #define ANALYZER_ERR_ARGUMENT (-1)
 #define ANALYZER_ERR_EMPTY    (-2) /* Black Box has nothing recorded yet */
 
 /* (D5.2) Look through the whole recording and fill in the summary. */
-int32 analyzer_analyze(BLACKBOX_Record_t *buf, uint32 capacity, ANALYZER_Summary_t *out);
+int32 analyzer_analyze(BLACKBOX_Record_t *buf, uint32 capacity, const ANALYZER_Rules_t *rules, ANALYZER_Summary_t *out);
 
 #endif /* ANALYZER_CORE_H */
