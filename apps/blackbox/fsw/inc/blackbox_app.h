@@ -7,6 +7,7 @@
 #include <string.h>
 #include "blackbox_lib.h"
 #include "blackbox_msgs.h"
+#include "blackbox_tbl.h"
 
 /* (4.1) Everything the app remembers between two turns of the loop lives in
  * one struct. One global of this type is easier to follow than a dozen loose
@@ -19,6 +20,7 @@ typedef struct
     uint8            ErrorCounter;
     uint32           EventsSeen;
     bool             Frozen;
+    CFE_TBL_Handle_t ConfigHandle;
     BLACKBOX_HkTlm_t HkTlm;
 } BLACKBOX_Data_t;
 
@@ -26,6 +28,10 @@ extern BLACKBOX_Data_t BLACKBOX_Data;
 
 /* (8.2) The command code lives in its own file, as the sample app does. */
 void BLACKBOX_ProcessCommand(const CFE_SB_Buffer_t *buf);
+
+/* (11.2) The table check and the recording rules live in blackbox_filter.c. */
+int32 BLACKBOX_ValidateConfig(void *table);
+bool  BLACKBOX_ShouldRecord(const BLACKBOX_Record_t *rec);
 
 /* cFE looks for exactly this function name, because the startup script
  * will name it. Nobody else calls it. */

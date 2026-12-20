@@ -43,6 +43,58 @@ static int32 BLACKBOX_CreatePipe(void)
     return status;
 }
 
+/* (11.4) Register the table, then load its first contents from the file
+ * the build installed. Registering says "this table exists and looks
+ * like this"; loading puts values in it. */
+static int32 BLACKBOX_SetupTable(void)
+{
+    int32 status = CFE_TBL_Register(&BLACKBOX_Data.ConfigHandle,
+                                    "Config",
+                                    sizeof(BLACKBOX_Config_t),
+                                    CFE_TBL_OPT_DEFAULT,
+                                    BLACKBOX_ValidateConfig);
+
+    if (status == CFE_SUCCESS)
+    {
+        status = CFE_TBL_Load(BLACKBOX_Data.ConfigHandle, CFE_TBL_SRC_FILE, "/cf/blackbox_config.tbl");
+    }
+    if (status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(BLACKBOX_TBL_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Black Box: table setup failed, 0x%08lX",
+                          (unsigned long)status);
+    }
+    return status;
+}
+
+/* (11.5) Init had grown past 60 lines, the length of one printed page.
+ * Power of 10 rule 4 and JPL rule 25 both set that limit, because a function
+ * that does not fit on a page is hard to read and harder to review. The
+ * three subscriptions are one job, so they move out into a function of their
+ * own, and Init is back to a list of steps. */
+static int32 BLACKBOX_SubscribeAll(void)
+{
+    int32 status;
+
+    /* (8.9) Commands from the ground, and the "send your housekeeping" ask. */
+    status = BLACKBOX_Subscribe(BLACKBOX_CMD_MID, BLACKBOX_DEFAULT_MSG_LIMIT);
+    if (status == CFE_SUCCESS)
+    {
+        status = BLACKBOX_Subscribe(BLACKBOX_SEND_HK_MID, BLACKBOX_DEFAULT_MSG_LIMIT);
+    }
+
+    /* (5.1) Ask the Software Bus to copy every long-format event into our
+     * pipe. Nobody has to change: the apps keep calling CFE_EVS_SendEvent
+     * and have no idea we are listening. */
+    if (status == CFE_SUCCESS)
+    {
+        status = BLACKBOX_Subscribe(CFE_EVS_LONG_EVENT_MSG_MID, BLACKBOX_DEFAULT_MSG_LIMIT);
+    }
+
+    return status;
+}
+
 /* (4.2) Init does the one-time setup and returns a status instead of
  * deciding what to do about a failure. The caller decides. */
 static int32 BLACKBOX_Init(void)
@@ -72,6 +124,12 @@ static int32 BLACKBOX_Init(void)
         return status;
     }
 
+    status = BLACKBOX_SetupTable();
+    if (status != CFE_SUCCESS)
+    {
+        return status;
+    }
+
     /* (8.8) Housekeeping starts life as an empty packet with the right ID
      * and size. MSG_Init fills in the header once, and we only change the
      * payload afterwards. */
@@ -79,20 +137,7 @@ static int32 BLACKBOX_Init(void)
                  CFE_SB_ValueToMsgId(BLACKBOX_HK_TLM_MID),
                  sizeof(BLACKBOX_Data.HkTlm));
 
-    /* (8.9) Commands from the ground, and the "send your housekeeping" ask. */
-    status = BLACKBOX_Subscribe(BLACKBOX_CMD_MID, BLACKBOX_DEFAULT_MSG_LIMIT);
-    if (status == CFE_SUCCESS)
-    {
-        status = BLACKBOX_Subscribe(BLACKBOX_SEND_HK_MID, BLACKBOX_DEFAULT_MSG_LIMIT);
-    }
-
-    /* (5.1) Ask the Software Bus to copy every long-format event into our
-     * pipe. Nobody has to change: the apps keep calling CFE_EVS_SendEvent
-     * and have no idea we are listening. */
-    if (status == CFE_SUCCESS)
-    {
-        status = BLACKBOX_Subscribe(CFE_EVS_LONG_EVENT_MSG_MID, BLACKBOX_DEFAULT_MSG_LIMIT);
-    }
+    status = BLACKBOX_SubscribeAll();
     if (status != CFE_SUCCESS)
     {
         return status;
@@ -148,7 +193,7 @@ static void BLACKBOX_HandleMessage(const CFE_SB_Buffer_t *buf)
 
     BLACKBOX_Decode(buf, &rec);
     BLACKBOX_Data.EventsSeen++;
-    if (!BLACKBOX_Data.Frozen)
+    if (!BLACKBOX_Data.Frozen && BLACKBOX_ShouldRecord(&rec))
     {
         (void)BLACKBOX_LIB_Add(&rec);
     }
