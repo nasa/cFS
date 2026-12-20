@@ -2,14 +2,17 @@ project(ANALYZER_APP C)
 
 # (D1.1) The same recipe as Black Box: one add_cfe_app line. The Rust part
 # joins in later, and this file is where it will happen.
-add_cfe_app(analyzer fsw/src/analyzer_app.c fsw/src/analyzer_cmds.c fsw/src/analyzer_rules.c)
+add_cfe_app(analyzer fsw/src/analyzer_app.c fsw/src/analyzer_cmds.c fsw/src/analyzer_rules.c fsw/src/analyzer_watch.c)
 
 # (D1.2) Whenever a CMakeLists.txt or a file list changes, run
 #   make native_std.prep
 # before the next make. Without it the build keeps using the list it made last
 # time, and a new file is "missing" even though you can see it.
 
-target_include_directories(analyzer PUBLIC fsw/inc)
+# (D10.1) We read Black Box's housekeeping packet, so we need its message
+# definitions. Reaching into a neighbour's folder is fine inside one mission,
+# and a library would be the tidier place for them if there were more users.
+target_include_directories(analyzer PUBLIC fsw/inc ${CMAKE_CURRENT_SOURCE_DIR}/../blackbox/fsw/inc)
 
 # (D2.1) cargo builds the Rust part into a static library. CMake does not know
 # Rust, so we run cargo ourselves and then link the result like any other

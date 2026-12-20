@@ -59,9 +59,10 @@ pub struct Summary {
     pub repeat_app: [u8; APP_LEN],
     pub trigger_sequence: u32, // (D7.4) Black Box's sequence number of the record where it began, 0 for none
     pub window_records: u32,   // how many records the timeline covers
+    pub report: i32, // (D10.16) what happened to the report, see the REPORT_ constants below
 }
 
-const _: () = assert!(core::mem::size_of::<Summary>() == 92);
+const _: () = assert!(core::mem::size_of::<Summary>() == 96);
 
 // (D5.19) Results are plain numbers, the way C functions report them: zero is
 // fine, anything else says what went wrong. The same names exist in
@@ -69,6 +70,14 @@ const _: () = assert!(core::mem::size_of::<Summary>() == 92);
 pub const OK: i32 = 0;
 pub const ERR_ARGUMENT: i32 = -1;
 pub const ERR_EMPTY: i32 = -2;
+
+// (D10.17) The report field says what became of the incident. Zero is the
+// quiet case, nothing to report. Negative numbers are OSAL errors, passed
+// through unchanged so they can be looked up in OSAL's own headers.
+pub const REPORT_NONE: i32 = 0;
+pub const REPORT_WRITTEN: i32 = 1;
+pub const REPORT_SKIPPED: i32 = 2;
+pub const REPORT_FAILED: i32 = -1; // used when OSAL gave no number of its own
 
 // (D7.5) Five records of lead-up and eight of aftermath. Black Box keeps
 // eight after a trigger as well, which is why the numbers match.
@@ -98,6 +107,7 @@ fn summarize(records: &[Record], findings: &Findings) -> Summary {
         repeat_app: [0; APP_LEN],
         trigger_sequence: 0,
         window_records: 0,
+        report: REPORT_NONE,
     };
 
     if let Some(worst) = findings.scores.worst() {
@@ -129,7 +139,7 @@ fn summarize(records: &[Record], findings: &Findings) -> Summary {
 // Read the match as a decision table: creating the file either gives Ok(file)
 // and we write, or Err(status) and we fall back. "return" leaves the function
 // early, and everything that reaches the end of the match is a failure.
-fn file_incident(records: &[Record], findings: &Findings, trigger: usize) {
+fn file_incident(records: &[Record], findings: &Findings, trigger: usize) -> i32 {
     let win = timeline::window(records.len(), trigger, TIMELINE_BEFORE, TIMELINE_AFTER);
     let mut path = LineBuf::<64>::new();
     let _ = write!(path, "/ram/incident_{:06}.txt", records[trigger].sequence);
@@ -144,10 +154,12 @@ fn file_incident(records: &[Record], findings: &Findings, trigger: usize) {
                 let _ = write!(note, " Report: ");
                 note.push_untrusted(path.as_bytes());
                 events::send(events::INCIDENT_EID, events::INFORMATION, &mut note);
-                return;
+                return REPORT_WRITTEN;
             }
             report::remove(&mut path);
             let _ = write!(note, "Incident report could not be written, file removed");
+            events::send(events::REPORT_ERR_EID, events::ERROR, &mut note);
+            return REPORT_FAILED;
         }
         Err(status) => {
             // (D8.11) No file, so the console gets the report instead, and
@@ -158,9 +170,10 @@ fn file_incident(records: &[Record], findings: &Findings, trigger: usize) {
                 "Incident report: cannot create file, status {}",
                 status
             );
+            events::send(events::REPORT_ERR_EID, events::ERROR, &mut note);
+            status
         }
     }
-    events::send(events::REPORT_ERR_EID, events::ERROR, &mut note);
 }
 
 // (D8.12) The one sentence an operator reads first. Event text is limited to
@@ -196,6 +209,7 @@ pub extern "C" fn analyzer_analyze(
     buf: *mut Record,
     capacity: u32,
     rules: *const Rules,
+    skip_sequence: u32,
     out: *mut Summary,
 ) -> i32 {
     if out.is_null() || rules.is_null() {
@@ -220,9 +234,23 @@ pub extern "C" fn analyzer_analyze(
     // copy, and from the next line on we work with a normal Rust value.
 
     let findings = analysis::analyze(records, &rules);
+    let mut report = REPORT_NONE;
     if let Some(trigger) = findings.trigger {
-        file_incident(records, &findings, trigger);
+        // (D10.18) An incident that began at `skip_sequence` has been dealt
+        // with already. Without this, a report that cannot be written would
+        // be retried forever: every failure is an error event, Black Box
+        // captures it, the Analyzer is told, and the circle closes again.
+        // In Rust "if ... else ..." is an expression, it has a value, so it can
+        // sit on the right of an assignment instead of needing a temporary.
+        report = if records[trigger].sequence == skip_sequence {
+            REPORT_SKIPPED
+        } else {
+            file_incident(records, &findings, trigger)
+        };
     }
+
+    let mut summary = summarize(records, &findings);
+    summary.report = report;
 
     // SAFETY: `out` is not null, and the caller promises it points to a
     // Summary it owns, properly aligned. We cannot check alignment, which is
@@ -230,7 +258,7 @@ pub extern "C" fn analyzer_analyze(
     // read or drop the old contents, which matters because they may be
     // uninitialised: a plain "*out = summary" would first try to destroy
     // whatever was there, and that is undefined behaviour for garbage.
-    unsafe { out.write(summarize(records, &findings)) };
+    unsafe { out.write(summary) };
     OK
 }
 

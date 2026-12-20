@@ -18,13 +18,93 @@ static void ANALYZER_RememberOwnName(void)
     }
 }
 
+/* (D10.6) Init had grown to about 85 lines, a page and a half. Power of 10
+ * rule 4 and JPL rule 25 stop at 60, so it is cut along its natural seams:
+ * one function per thing that can fail on its own. */
+static int32 ANALYZER_SetupTable(void)
+{
+    /* (D9.5) Register the rules table and load the default file. This is the
+     * same two-step as in Black Box: registering says what the table looks
+     * like, loading puts values in it. */
+    int32 status = CFE_TBL_Register(&ANALYZER_Data.RulesHandle,
+                                    "Rules",
+                                    sizeof(ANALYZER_Rules_t),
+                                    CFE_TBL_OPT_DEFAULT,
+                                    ANALYZER_ValidateRules);
+
+    if (status == CFE_SUCCESS)
+    {
+        status = CFE_TBL_Load(ANALYZER_Data.RulesHandle, CFE_TBL_SRC_FILE, "/cf/analyzer_rules.tbl");
+    }
+    if (status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(ANALYZER_TBL_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Analyzer: table setup failed, 0x%08lX",
+                          (unsigned long)status);
+    }
+    return status;
+}
+
+static int32 ANALYZER_Subscribe(uint32 mid_value)
+{
+    int32 status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(mid_value), ANALYZER_Data.Pipe);
+
+    if (status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(ANALYZER_SUB_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Analyzer: cannot subscribe to 0x%X, 0x%08lX",
+                          (unsigned)mid_value,
+                          (unsigned long)status);
+    }
+    return status;
+}
+
+/* (D10.7) Three things reach us: orders from the ground, the request for
+ * housekeeping, and Black Box's own housekeeping, which tells us when it has
+ * saved a capture. */
+static int32 ANALYZER_SubscribeAll(void)
+{
+    /* (D5.5) Orders from the ground arrive on this message ID. */
+    int32 status = ANALYZER_Subscribe(ANALYZER_CMD_MID);
+
+    if (status == CFE_SUCCESS)
+    {
+        status = ANALYZER_Subscribe(ANALYZER_SEND_HK_MID);
+    }
+    if (status == CFE_SUCCESS)
+    {
+        status = ANALYZER_Subscribe(BLACKBOX_HK_TLM_MID);
+    }
+    return status;
+}
+
+/* (D3.2) Before anything reads a record through Rust, ask whether Rust
+ * sees the same record as we do. If somebody changes the C struct and
+ * forgets the Rust one, we stop at start-up with a clear message,
+ * instead of reading garbage a week later. */
+static int32 ANALYZER_CheckLayout(void)
+{
+    if (!analyzer_layout_ok(sizeof(BLACKBOX_Record_t),
+                            offsetof(BLACKBOX_Record_t, App),
+                            offsetof(BLACKBOX_Record_t, Text)))
+    {
+        CFE_EVS_SendEvent(ANALYZER_LAYOUT_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Analyzer: C and Rust disagree about the Black Box record, not starting");
+        return CFE_STATUS_EXTERNAL_RESOURCE_FAIL;
+    }
+    return CFE_SUCCESS;
+}
+
 static int32 ANALYZER_Init(void)
 {
     int32 status;
 
-    /* (D1.7) Zero everything first. Later the struct will hold a 12 kilobyte
-     * copy of Black Box's records, and Rust will read from it, so "everything
-     * starts as zero" is a promise we will lean on. */
+    /* (D1.7) Zero everything first. The struct holds a 12 kilobyte copy of
+     * Black Box's records that Rust will read, so "everything starts as zero"
+     * is a promise we lean on: Rust may only look at initialised memory. */
     memset(&ANALYZER_Data, 0, sizeof(ANALYZER_Data));
     ANALYZER_Data.RunStatus = CFE_ES_RunStatus_APP_RUN;
 
@@ -42,8 +122,7 @@ static int32 ANALYZER_Init(void)
     }
 
     /* (D1.8) A pipe is the mailbox the Software Bus delivers our messages
-     * to, sixteen deep here (chapter C3). Nothing is subscribed to it yet,
-     * so nothing will arrive until a later commit asks for messages. */
+     * to, sixteen deep here (chapter C3). */
     status = CFE_SB_CreatePipe(&ANALYZER_Data.Pipe, 16, "ANALYZER_PIPE");
     if (status != CFE_SUCCESS)
     {
@@ -54,51 +133,25 @@ static int32 ANALYZER_Init(void)
         return status;
     }
 
-    /* (D9.5) Register the rules table and load the default file. This is the
-     * same two-step as in Black Box: registering says what the table looks
-     * like, loading puts values in it. */
-    status = CFE_TBL_Register(&ANALYZER_Data.RulesHandle,
-                              "Rules",
-                              sizeof(ANALYZER_Rules_t),
-                              CFE_TBL_OPT_DEFAULT,
-                              ANALYZER_ValidateRules);
+    status = ANALYZER_SetupTable();
     if (status == CFE_SUCCESS)
     {
-        status = CFE_TBL_Load(ANALYZER_Data.RulesHandle, CFE_TBL_SRC_FILE, "/cf/analyzer_rules.tbl");
+        status = ANALYZER_SubscribeAll();
+    }
+    if (status == CFE_SUCCESS)
+    {
+        status = ANALYZER_CheckLayout();
     }
     if (status != CFE_SUCCESS)
     {
-        CFE_EVS_SendEvent(ANALYZER_TBL_ERR_EID,
-                          CFE_EVS_EventType_ERROR,
-                          "Analyzer: table setup failed, 0x%08lX",
-                          (unsigned long)status);
         return status;
     }
 
-    /* (D5.5) Orders from the ground arrive on this message ID. */
-    status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(ANALYZER_CMD_MID), ANALYZER_Data.Pipe);
-    if (status != CFE_SUCCESS)
-    {
-        CFE_EVS_SendEvent(ANALYZER_SUB_ERR_EID,
-                          CFE_EVS_EventType_ERROR,
-                          "Analyzer: cannot subscribe, 0x%08lX",
-                          (unsigned long)status);
-        return status;
-    }
-
-    /* (D3.2) Before anything reads a record through Rust, ask whether Rust
-     * sees the same record as we do. If somebody changes the C struct and
-     * forgets the Rust one, we stop at start-up with a clear message,
-     * instead of reading garbage a week later. */
-    if (!analyzer_layout_ok(sizeof(BLACKBOX_Record_t),
-                            offsetof(BLACKBOX_Record_t, App),
-                            offsetof(BLACKBOX_Record_t, Text)))
-    {
-        CFE_EVS_SendEvent(ANALYZER_LAYOUT_ERR_EID,
-                          CFE_EVS_EventType_ERROR,
-                          "Analyzer: C and Rust disagree about the Black Box record, not starting");
-        return CFE_STATUS_EXTERNAL_RESOURCE_FAIL;
-    }
+    /* (D10.8) Same as in Black Box: the packet is made once, with its ID and
+     * size, and afterwards only the payload changes. */
+    CFE_MSG_Init(CFE_MSG_PTR(ANALYZER_Data.HkTlm.TelemetryHeader),
+                 CFE_SB_ValueToMsgId(ANALYZER_HK_TLM_MID),
+                 sizeof(ANALYZER_Data.HkTlm));
 
     /* (D1.9) Black Box's library is loaded before any app starts, so its
      * ring is already there. Asking how many records it holds is the
@@ -119,6 +172,42 @@ static int32 ANALYZER_Init(void)
     return CFE_SUCCESS;
 }
 
+/* (D10.9) One pipe, three kinds of message, told apart by their ID. This is
+ * the change that the earlier "everything is a command" shortcut promised. The
+ * ID comes out of the message header, and the "default" branch counts and
+ * reports anything we did not subscribe to, which should never happen and is
+ * worth knowing about if it does. */
+static void ANALYZER_HandleMessage(const CFE_SB_Buffer_t *buf)
+{
+    CFE_SB_MsgId_t id = CFE_SB_INVALID_MSG_ID;
+
+    if (CFE_MSG_GetMsgId(&buf->Msg, &id) != CFE_SUCCESS)
+    {
+        ANALYZER_Data.ErrorCounter++;
+        return;
+    }
+
+    switch (CFE_SB_MsgIdToValue(id))
+    {
+        case ANALYZER_CMD_MID:
+            ANALYZER_ProcessCommand(buf);
+            break;
+        case ANALYZER_SEND_HK_MID:
+            ANALYZER_SendHk();
+            break;
+        case BLACKBOX_HK_TLM_MID:
+            ANALYZER_WatchBlackBox(buf);
+            break;
+        default:
+            ANALYZER_Data.ErrorCounter++;
+            CFE_EVS_SendEvent(ANALYZER_MID_ERR_EID,
+                              CFE_EVS_EventType_ERROR,
+                              "Analyzer: message with unexpected ID 0x%X",
+                              (unsigned)CFE_SB_MsgIdToValue(id));
+            break;
+    }
+}
+
 void ANALYZER_AppMain(void)
 {
     CFE_SB_Buffer_t *buf;
@@ -129,7 +218,7 @@ void ANALYZER_AppMain(void)
         ANALYZER_Data.RunStatus = CFE_ES_RunStatus_APP_ERROR;
     }
 
-    /* (D1.6) The loop is the real one: it wakes once a second so ES can stop us. */
+    /* (D1.11) The loop is the real one: it wakes once a second so ES can stop us. */
     while (CFE_ES_RunLoop(&ANALYZER_Data.RunStatus))
     {
         /* (D9.6) New rules only take effect here, never in the middle of an
@@ -139,10 +228,7 @@ void ANALYZER_AppMain(void)
         status = CFE_SB_ReceiveBuffer(&buf, ANALYZER_Data.Pipe, 1000);
         if (status == CFE_SUCCESS)
         {
-            /* (D5.6) Only one message ID is subscribed so far, so everything
-             * that arrives is a command. When a second one is added, this has to
-             * look at the ID first, and a later commit does. */
-            ANALYZER_ProcessCommand(buf);
+            ANALYZER_HandleMessage(buf);
         }
         else if (status != CFE_SB_TIME_OUT)
         {

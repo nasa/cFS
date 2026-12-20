@@ -44,9 +44,14 @@ typedef struct
     char   RepeatApp[BLACKBOX_APP_NAME_LEN];
     uint32 TriggerSequence; /* (D7.1) record where the trouble began, 0 for none */
     uint32 WindowRecords;   /* how many records the timeline covers */
+    int32  Report;          /* (D10.4) one of the ANALYZER_REPORT_ numbers, or an OSAL error */
 } ANALYZER_Summary_t;
 
-CompileTimeAssert(sizeof(ANALYZER_Summary_t) == 92, ANALYZER_Summary_t_is_92_bytes);
+CompileTimeAssert(sizeof(ANALYZER_Summary_t) == 96, ANALYZER_Summary_t_is_96_bytes);
+
+#define ANALYZER_REPORT_NONE    0 /* nothing worth reporting */
+#define ANALYZER_REPORT_WRITTEN 1
+#define ANALYZER_REPORT_SKIPPED 2 /* that incident was reported before */
 
 /* (D6.2) What counts as trouble, and how much of it makes a pattern. Rust
  * reads this struct, C owns it. */
@@ -66,7 +71,11 @@ CompileTimeAssert(sizeof(ANALYZER_Rules_t) == 28, ANALYZER_Rules_t_is_28_bytes);
 #define ANALYZER_ERR_EMPTY    (-2) /* Black Box has nothing recorded yet */
 
 /* (D5.2) Look through the whole recording and fill in the summary. */
-int32 analyzer_analyze(BLACKBOX_Record_t *buf, uint32 capacity, const ANALYZER_Rules_t *rules, ANALYZER_Summary_t *out);
+int32 analyzer_analyze(BLACKBOX_Record_t      *buf,
+                       uint32                  capacity,
+                       const ANALYZER_Rules_t *rules,
+                       uint32                  skip_sequence,
+                       ANALYZER_Summary_t     *out);
 
 /* (D9.3) Ask Rust whether a set of rules makes sense. 0 is yes, otherwise a
  * negative reason, the numbers are in rules.rs. */

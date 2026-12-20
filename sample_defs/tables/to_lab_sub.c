@@ -77,6 +77,8 @@ TO_LAB_Subs_t TO_LAB_Subs =
         {CFE_SB_MSGID_WRAP_VALUE(SAMPLE_APP_HK_TLM_MID), {0, 0}, 1},
         /* (9.2) Let Black Box housekeeping reach the ground. Topic 0xD0, telemetry. */
         {CFE_SB_MSGID_WRAP_VALUE(CFE_PLATFORM_TLM_TOPICID_TO_MIDV(0xD0)), {0, 0}, 1},
+        /* (D10.20) And let it reach the ground. Topic 0xD2, telemetry. */
+        {CFE_SB_MSGID_WRAP_VALUE(CFE_PLATFORM_TLM_TOPICID_TO_MIDV(0xD2)), {0, 0}, 1},
         {CFE_SB_MSGID_WRAP_VALUE(CF_HK_TLM_MID),         {0, 0}, 1},
         {CFE_SB_MSGID_WRAP_VALUE(CF_EOT_TLM_MID),        {0, 0}, 1},
         {CFE_SB_MSGID_WRAP_VALUE(CF_CH0_TX_MID),        {0, 0}, 5},

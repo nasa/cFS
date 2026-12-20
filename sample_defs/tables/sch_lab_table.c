@@ -63,6 +63,8 @@ SCH_LAB_ScheduleTable_t SCH_TBL_Structure =
         /* (9.1) Black Box housekeeping. Topic 0xD1 is written out here so this file
          * does not need the app's headers on its include path. */
         {CFE_SB_MSGID_WRAP_VALUE(CFE_PLATFORM_CMD_TOPICID_TO_MIDV(0xD1)), 50, 0}, /* every 5.0 seconds */
+        /* (D10.19) Analyzer housekeeping, topic 0xD3, written out like Black Box's. */
+        {CFE_SB_MSGID_WRAP_VALUE(CFE_PLATFORM_CMD_TOPICID_TO_MIDV(0xD3)), 51, 0}, /* every 5.1 seconds */
         {CFE_SB_MSGID_WRAP_VALUE(CI_LAB_SEND_HK_MID),     50, 0}, /* every 5.0 seconds */
         {CFE_SB_MSGID_WRAP_VALUE(TO_LAB_SEND_HK_MID),     52, 0}, /* every 5.2 seconds */
         {CFE_SB_MSGID_WRAP_VALUE(SAMPLE_APP_SEND_HK_MID), 54, 0}, /* every 5.4 seconds */
