@@ -75,7 +75,6 @@ static void BLACKBOX_SetFrozen(const CFE_SB_Buffer_t *buf, bool frozen)
 static void BLACKBOX_Save(const CFE_SB_Buffer_t *buf)
 {
     const BLACKBOX_SaveCmd_t *cmd = (const BLACKBOX_SaveCmd_t *)buf;
-    int32                     status;
 
     if (!BLACKBOX_LengthIsOk(buf, sizeof(BLACKBOX_SaveCmd_t)))
     {
@@ -89,24 +88,16 @@ static void BLACKBOX_Save(const CFE_SB_Buffer_t *buf)
         return;
     }
 
-    status = BLACKBOX_SaveToFile(cmd->Filename, 0);
-    if (status != OS_SUCCESS)
+    /* (17.5) SaveToFile has already told the ground how it went. Here we
+     * only keep the books. */
+    if (BLACKBOX_SaveToFile(cmd->Filename, 0) == OS_SUCCESS)
     {
-        CFE_EVS_SendEvent(BLACKBOX_SAVE_ERR_EID,
-                          CFE_EVS_EventType_ERROR,
-                          "Black Box: cannot save to '%s', %d",
-                          cmd->Filename,
-                          (int)status);
-        BLACKBOX_Data.ErrorCounter++;
-        return;
+        BLACKBOX_Data.CommandCounter++;
     }
-
-    BLACKBOX_Data.CommandCounter++;
-    CFE_EVS_SendEvent(BLACKBOX_SAVE_INF_EID,
-                      CFE_EVS_EventType_INFORMATION,
-                      "Black Box: saved %u records to '%s'",
-                      (unsigned)BLACKBOX_LIB_Count(),
-                      cmd->Filename);
+    else
+    {
+        BLACKBOX_Data.ErrorCounter++;
+    }
 }
 
 /* (8.13) Housekeeping goes out whenever somebody asks for it. Once the
@@ -125,6 +116,7 @@ static void BLACKBOX_SendHousekeeping(const CFE_SB_Buffer_t *buf)
         hk->Frozen         = BLACKBOX_Data.Frozen;
         hk->AutoSaves      = BLACKBOX_Data.AutoSaves;
         hk->EventsDropped  = BLACKBOX_Data.EventsDropped;
+        hk->LastSaveStatus = BLACKBOX_Data.LastSaveStatus;
 
         /* (8.14) Timestamp it, then put it on the bus. TransmitMsg copies the
          * data, so reusing the same struct next time is fine. */

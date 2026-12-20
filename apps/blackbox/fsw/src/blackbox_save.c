@@ -30,38 +30,23 @@ static int32 BLACKBOX_WriteAll(osal_id_t fd, const void *data, size_t len)
 
 /* (14.3) Version two: a header first, then the records. The header holds the
  * checksum of the records, so we compute it before we write anything. */
-int32 BLACKBOX_SaveToFile(const char *name, uint32 trigger)
+static void BLACKBOX_FillHeader(BLACKBOX_FileHeader_t *header, uint32 count, uint32 trigger)
 {
-    BLACKBOX_FileHeader_t header;
-    osal_id_t             fd;
-    int32                 status;
-    uint32                count;
-
-    if (name == NULL || !BLACKBOX_NameIsAllowed(name))
-    {
-        return OS_ERR_INVALID_ARGUMENT;
-    }
-
-    count = BLACKBOX_LIB_Copy(BLACKBOX_Snapshot, BLACKBOX_LIB_CAPACITY);
-
     /* (14.4) Zero the whole header first. Fields we forget to set, and any
      * padding the compiler adds, would otherwise carry whatever the stack
      * held before and leak into the file. */
-    memset(&header, 0, sizeof(header));
-    memcpy(header.Magic, BLACKBOX_FILE_MAGIC, sizeof(header.Magic));
-    header.Version         = BLACKBOX_FILE_VERSION;
-    header.RecordSize      = sizeof(BLACKBOX_Record_t);
-    header.RecordCount     = count;
-    header.TriggerSequence = trigger;
-    header.Crc = CFE_ES_CalculateCRC(BLACKBOX_Snapshot, count * sizeof(BLACKBOX_Record_t), 0, CFE_MISSION_ES_CRC_16);
+    memset(header, 0, sizeof(*header));
+    memcpy(header->Magic, BLACKBOX_FILE_MAGIC, sizeof(header->Magic));
+    header->Version         = BLACKBOX_FILE_VERSION;
+    header->RecordSize      = sizeof(BLACKBOX_Record_t);
+    header->RecordCount     = count;
+    header->TriggerSequence = trigger;
+    header->Crc = CFE_ES_CalculateCRC(BLACKBOX_Snapshot, count * sizeof(BLACKBOX_Record_t), 0, CFE_MISSION_ES_CRC_16);
+}
 
-    status = OS_OpenCreate(&fd, name, OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
-    if (status != OS_SUCCESS)
-    {
-        return status;
-    }
-
-    status = BLACKBOX_WriteAll(fd, &header, sizeof(header));
+static int32 BLACKBOX_WriteContents(osal_id_t fd, const BLACKBOX_FileHeader_t *header, uint32 count)
+{
+    int32 status = BLACKBOX_WriteAll(fd, header, sizeof(*header));
 
     /* (14.5) A recording can be empty, for instance right after a clear.
      * Asking OS_write to write zero bytes counts as an error, so we skip it. */
@@ -69,15 +54,70 @@ int32 BLACKBOX_SaveToFile(const char *name, uint32 trigger)
     {
         status = BLACKBOX_WriteAll(fd, BLACKBOX_Snapshot, count * sizeof(BLACKBOX_Record_t));
     }
+    return status;
+}
 
-    (void)OS_close(fd);
+/* (17.7) One place reports the outcome, so the manual command and the
+ * automatic save can not disagree about what a failure looks like. The
+ * ground sees it twice: as an event now, and as a status number in
+ * housekeeping until the next save replaces it. */
+static void BLACKBOX_ReportSave(int32 status, const char *name, uint32 count)
+{
+    BLACKBOX_Data.LastSaveStatus = status;
+    if (status == OS_SUCCESS)
+    {
+        CFE_EVS_SendEvent(BLACKBOX_SAVE_INF_EID,
+                          CFE_EVS_EventType_INFORMATION,
+                          "Black Box: saved %u records to '%s'",
+                          (unsigned)count,
+                          name);
+    }
+    else
+    {
+        CFE_EVS_SendEvent(BLACKBOX_SAVE_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Black Box: cannot save to '%s', %d",
+                          (name != NULL) ? name : "(null)",
+                          (int)status);
+    }
+}
 
-    /* (14.6) Do not leave half a recording behind looking like a whole one.
-     * The name passed the check above, so this file lives in our own
-     * directory and removing it cannot hurt anything else. */
-    if (status != OS_SUCCESS)
+int32 BLACKBOX_SaveToFile(const char *name, uint32 trigger)
+{
+    BLACKBOX_FileHeader_t header;
+    osal_id_t             fd;
+    int32                 status;
+    bool                  created = false;
+    uint32                count;
+
+    count = BLACKBOX_LIB_Copy(BLACKBOX_Snapshot, BLACKBOX_LIB_CAPACITY);
+    BLACKBOX_FillHeader(&header, count, trigger);
+
+    if (name == NULL || !BLACKBOX_NameIsAllowed(name))
+    {
+        status = OS_ERR_INVALID_ARGUMENT;
+    }
+    else
+    {
+        status = OS_OpenCreate(&fd, name, OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    }
+
+    if (status == OS_SUCCESS)
+    {
+        created = true;
+        status  = BLACKBOX_WriteContents(fd, &header, count);
+        (void)OS_close(fd);
+    }
+
+    /* (17.8) A half-written file is worse than none, because a reader might
+     * trust it. But only remove what this call created: when the open itself
+     * failed there is no file of ours, and deleting by name would hit
+     * somebody else's. */
+    if (status != OS_SUCCESS && created)
     {
         (void)OS_remove(name);
     }
+
+    BLACKBOX_ReportSave(status, name, count);
     return status;
 }

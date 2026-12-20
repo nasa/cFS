@@ -104,6 +104,16 @@ void BLACKBOX_WatchForTrigger(const BLACKBOX_Record_t *rec, uint32 sequence)
 
     if (BLACKBOX_Data.TriggerSequence == 0)
     {
+        /* (17.6) Our own "cannot save" error never starts a capture. If it
+         * could, a full disk would go like this: save fails, the error event
+         * is recorded, it triggers a save, which fails, which sends another
+         * error event ... forever, one file attempt per turn of the loop. The
+         * event is still recorded, it just is not a reason to save again. */
+        if (rec->EventID == BLACKBOX_SAVE_ERR_EID && strncmp(rec->App, BLACKBOX_Data.AppName, sizeof(rec->App)) == 0)
+        {
+            return;
+        }
+
         /* (15.6) Idle: is this record the one that starts a capture? */
         if (rec->Type < cfg.TriggerType)
         {

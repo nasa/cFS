@@ -101,6 +101,20 @@ static int32 BLACKBOX_SubscribeAll(void)
     return status;
 }
 
+/* (17.4) The save-error event is special, see WatchForTrigger, so we need
+ * to recognise our own events among everyone's. The system knows us by a
+ * name chosen in the startup script, not by anything in our code. */
+static void BLACKBOX_RememberOwnName(void)
+{
+    CFE_ES_AppId_t id;
+
+    if (CFE_ES_GetAppID(&id) != CFE_SUCCESS
+        || CFE_ES_GetAppName(BLACKBOX_Data.AppName, id, sizeof(BLACKBOX_Data.AppName)) != CFE_SUCCESS)
+    {
+        BLACKBOX_Data.AppName[0] = '\0'; /* unknown: nothing will match it */
+    }
+}
+
 /* (4.2) Init does the one-time setup and returns a status instead of
  * deciding what to do about a failure. The caller decides. */
 static int32 BLACKBOX_Init(void)
@@ -114,6 +128,7 @@ static int32 BLACKBOX_Init(void)
      * everything else in the file static. */
     memset(&BLACKBOX_Data, 0, sizeof(BLACKBOX_Data));
     BLACKBOX_Data.RunStatus = CFE_ES_RunStatus_APP_RUN;
+    BLACKBOX_RememberOwnName();
 
     status = CFE_EVS_Register(NULL, 0, CFE_EVS_EventFilter_BINARY);
     if (status != CFE_SUCCESS)

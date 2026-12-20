@@ -38,17 +38,18 @@ typedef struct
 } BLACKBOX_SaveCmd_t;
 
 /* (8.6) Housekeeping: the few numbers the ground checks to see we are alive.
- * Sizes are chosen so that there are no hidden padding bytes, 1+1+2+4+1+1+2+4 = 16. */
+ * Sizes are chosen so that there are no hidden padding bytes, 1+1+2+4+1+1+2+4+4 = 20. */
 typedef struct
 {
     uint8  CommandCounter;
     uint8  ErrorCounter;
     uint16 RecordCount;
     uint32 EventsSeen;
-    uint8  Frozen;        /* (10.3) 1 while recording is stopped */
-    uint8  AutoSaves;     /* (15.2) files written by a trigger since the last reset */
-    uint8  Spare[2];      /* keeps the whole thing a multiple of four bytes */
-    uint32 EventsDropped; /* (16.1) events sent to us that never arrived, see blackbox_app.c */
+    uint8  Frozen;         /* (10.3) 1 while recording is stopped */
+    uint8  AutoSaves;      /* (15.2) files written by a trigger since the last reset */
+    uint8  Spare[2];       /* keeps the whole thing a multiple of four bytes */
+    int32  LastSaveStatus; /* (17.3) result of the most recent save, 0 for success */
+    uint32 EventsDropped;  /* (16.1) events sent to us that never arrived, see blackbox_app.c */
 } BLACKBOX_HkPayload_t;
 
 typedef struct

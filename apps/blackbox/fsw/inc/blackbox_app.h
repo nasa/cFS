@@ -26,6 +26,8 @@ typedef struct
     uint32           PostRemaining;   /* records still to collect before the capture is saved */
     uint8            AutoSaves;
     uint32           EventsDropped;
+    int32            LastSaveStatus;                 /* (17.1) 0 is fine, anything else is an OSAL error code */
+    char             AppName[BLACKBOX_APP_NAME_LEN]; /* (17.2) what the system calls us, see WatchForTrigger */
     uint16           LastSequence;
     bool             HaveSequence;
     BLACKBOX_HkTlm_t HkTlm;
