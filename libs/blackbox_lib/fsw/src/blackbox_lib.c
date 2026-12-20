@@ -123,3 +123,28 @@ void BLACKBOX_LIB_Clear(void)
         BLACKBOX_LIB_Unlock();
     }
 }
+
+/* (14.10) Why not just call Get in a loop? Because every call takes and gives
+ * the lock separately. Between two calls another task can add a record, and
+ * the oldest one falls off the end: index 5 now means a different record
+ * than it did a moment ago. One lock held for the whole copy gives us a
+ * snapshot that is consistent, even if it is a few milliseconds old. */
+uint32 BLACKBOX_LIB_Copy(BLACKBOX_Record_t *dst, uint32 max)
+{
+    uint32 count = 0;
+    uint32 i;
+
+    if (dst == NULL || !BLACKBOX_LIB_Lock())
+    {
+        return 0;
+    }
+
+    count = (BLACKBOX_LIB_Used < max) ? BLACKBOX_LIB_Used : max;
+    for (i = 0; i < count; i++)
+    {
+        dst[i] = BLACKBOX_LIB_Ring[BLACKBOX_LIB_SlotOf(i)];
+    }
+
+    BLACKBOX_LIB_Unlock();
+    return count;
+}

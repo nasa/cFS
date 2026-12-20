@@ -37,7 +37,7 @@ bool  BLACKBOX_ShouldRecord(const BLACKBOX_Record_t *rec);
  * only go into this directory, see the reason in blackbox_save.c. */
 #define BLACKBOX_SAVE_DIR "/ram/"
 
-int32 BLACKBOX_SaveToFile(const char *name);
+int32 BLACKBOX_SaveToFile(const char *name, uint32 trigger);
 
 /* cFE looks for exactly this function name, because the startup script
  * will name it. Nobody else calls it. */

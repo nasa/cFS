@@ -30,6 +30,30 @@ CompileTimeAssert(sizeof(BLACKBOX_Record_t) == 96, BLACKBOX_Record_t_is_96_bytes
  * the whole ring needs room for all of it. */
 #define BLACKBOX_LIB_CAPACITY 128
 
+/* (14.7) What a saved file looks like: this header, then RecordCount records.
+ * It is public because the program that reads the file later (on the ground,
+ * or in another app) needs the same definition. Every field has a job:
+ *   Magic       lets a reader tell a Black Box file from any other file
+ *   Version     lets us change the format and still read old files
+ *   RecordSize  catches a reader built with a different record layout
+ *   Crc         a checksum of all the record bytes, to notice damage */
+#define BLACKBOX_FILE_MAGIC   "BBOX"
+#define BLACKBOX_FILE_VERSION 1
+
+typedef struct
+{
+    char   Magic[4];
+    uint16 Version;
+    uint16 RecordSize;
+    uint32 RecordCount;
+    uint32 TriggerSequence; /* the record that caused an automatic save, 0 for a manual one */
+    uint32 Crc;
+} BLACKBOX_FileHeader_t;
+
+/* (14.8) 4+2+2+4+4+4 = 20, with no padding the compiler could slip in. The
+ * file is a copy of this struct's bytes, so its size must never drift. */
+CompileTimeAssert(sizeof(BLACKBOX_FileHeader_t) == 20, BLACKBOX_FileHeader_t_is_20_bytes);
+
 /* (1.3) cFE calls this once when it loads the library, before any app starts. */
 int32 BLACKBOX_LIB_Init(void);
 
@@ -43,5 +67,8 @@ uint32 BLACKBOX_LIB_Add(const BLACKBOX_Record_t *rec); /* returns the sequence n
 uint32 BLACKBOX_LIB_Count(void);
 bool   BLACKBOX_LIB_Get(uint32 index, BLACKBOX_Record_t *out); /* 0 is the oldest */
 void   BLACKBOX_LIB_Clear(void);
+
+/* (14.9) Copy everything, oldest first, in one go. Returns how many were copied. */
+uint32 BLACKBOX_LIB_Copy(BLACKBOX_Record_t *dst, uint32 max);
 
 #endif /* BLACKBOX_LIB_H */

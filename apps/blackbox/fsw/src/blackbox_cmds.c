@@ -89,7 +89,7 @@ static void BLACKBOX_Save(const CFE_SB_Buffer_t *buf)
         return;
     }
 
-    status = BLACKBOX_SaveToFile(cmd->Filename);
+    status = BLACKBOX_SaveToFile(cmd->Filename, 0);
     if (status != OS_SUCCESS)
     {
         CFE_EVS_SendEvent(BLACKBOX_SAVE_ERR_EID,
