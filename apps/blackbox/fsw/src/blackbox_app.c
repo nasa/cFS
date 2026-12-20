@@ -148,7 +148,10 @@ static void BLACKBOX_HandleMessage(const CFE_SB_Buffer_t *buf)
 
     BLACKBOX_Decode(buf, &rec);
     BLACKBOX_Data.EventsSeen++;
-    (void)BLACKBOX_LIB_Add(&rec);
+    if (!BLACKBOX_Data.Frozen)
+    {
+        (void)BLACKBOX_LIB_Add(&rec);
+    }
 }
 
 void BLACKBOX_AppMain(void)

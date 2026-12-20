@@ -43,6 +43,32 @@ static void BLACKBOX_ResetCounters(const CFE_SB_Buffer_t *buf)
     }
 }
 
+/* (10.4) Clear, Freeze and Resume are three tiny commands with the same
+ * shape, so they share one body: check the length, do one thing, report it. */
+static void BLACKBOX_Clear(const CFE_SB_Buffer_t *buf)
+{
+    if (BLACKBOX_LengthIsOk(buf, sizeof(BLACKBOX_NoArgsCmd_t)))
+    {
+        BLACKBOX_LIB_Clear();
+        BLACKBOX_Data.CommandCounter++;
+        CFE_EVS_SendEvent(BLACKBOX_CLEAR_INF_EID, CFE_EVS_EventType_INFORMATION, "Black Box: recording cleared");
+    }
+}
+
+/* (10.5) Why freeze? After a fault, the last thing you want is for the
+ * evidence to be pushed out of the ring by the events the fault causes. */
+static void BLACKBOX_SetFrozen(const CFE_SB_Buffer_t *buf, bool frozen)
+{
+    if (BLACKBOX_LengthIsOk(buf, sizeof(BLACKBOX_NoArgsCmd_t)))
+    {
+        BLACKBOX_Data.Frozen = frozen;
+        BLACKBOX_Data.CommandCounter++;
+        CFE_EVS_SendEvent(frozen ? BLACKBOX_FREEZE_INF_EID : BLACKBOX_RESUME_INF_EID,
+                          CFE_EVS_EventType_INFORMATION,
+                          frozen ? "Black Box: recording frozen" : "Black Box: recording resumed");
+    }
+}
+
 /* (8.13) Housekeeping goes out whenever somebody asks for it. Once the
  * scheduler knows about us (the next step) it asks every five seconds;
  * until then we can ask by hand. */
@@ -56,6 +82,7 @@ static void BLACKBOX_SendHousekeeping(const CFE_SB_Buffer_t *buf)
         hk->ErrorCounter   = BLACKBOX_Data.ErrorCounter;
         hk->RecordCount    = (uint16)BLACKBOX_LIB_Count();
         hk->EventsSeen     = BLACKBOX_Data.EventsSeen;
+        hk->Frozen         = BLACKBOX_Data.Frozen;
 
         /* (8.14) Timestamp it, then put it on the bus. TransmitMsg copies the
          * data, so reusing the same struct next time is fine. */
@@ -81,6 +108,15 @@ static void BLACKBOX_ProcessGroundCommand(const CFE_SB_Buffer_t *buf)
             break;
         case BLACKBOX_RESET_COUNTERS_CC:
             BLACKBOX_ResetCounters(buf);
+            break;
+        case BLACKBOX_CLEAR_CC:
+            BLACKBOX_Clear(buf);
+            break;
+        case BLACKBOX_FREEZE_CC:
+            BLACKBOX_SetFrozen(buf, true);
+            break;
+        case BLACKBOX_RESUME_CC:
+            BLACKBOX_SetFrozen(buf, false);
             break;
         default:
             /* (8.15) An unknown code is an error, and it is counted as one. */

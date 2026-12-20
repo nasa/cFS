@@ -18,6 +18,7 @@ typedef struct
     uint8            CommandCounter;
     uint8            ErrorCounter;
     uint32           EventsSeen;
+    bool             Frozen;
     BLACKBOX_HkTlm_t HkTlm;
 } BLACKBOX_Data_t;
 
