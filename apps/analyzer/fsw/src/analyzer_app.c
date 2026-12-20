@@ -12,9 +12,9 @@ static void ANALYZER_RememberOwnName(void)
     CFE_ES_AppId_t id;
 
     if (CFE_ES_GetAppID(&id) != CFE_SUCCESS
-        || CFE_ES_GetAppName(ANALYZER_Data.Rules.IgnoreApp, id, sizeof(ANALYZER_Data.Rules.IgnoreApp)) != CFE_SUCCESS)
+        || CFE_ES_GetAppName(ANALYZER_Data.OwnName, id, sizeof(ANALYZER_Data.OwnName)) != CFE_SUCCESS)
     {
-        ANALYZER_Data.Rules.IgnoreApp[0] = '\0';
+        ANALYZER_Data.OwnName[0] = '\0';
     }
 }
 
@@ -28,17 +28,10 @@ static int32 ANALYZER_Init(void)
     memset(&ANALYZER_Data, 0, sizeof(ANALYZER_Data));
     ANALYZER_Data.RunStatus = CFE_ES_RunStatus_APP_RUN;
 
-    /* (D6.3) Until the rules come from a table, these are the rules: an error
-     * is trouble, five from one app within ten seconds is a burst, and the
-     * same event four times is a repeat. */
-    ANALYZER_Data.Rules.MinType      = 3;
-    ANALYZER_Data.Rules.BurstCount   = 5;
-    ANALYZER_Data.Rules.BurstSeconds = 10;
-    ANALYZER_Data.Rules.RepeatCount  = 4;
-
     /* (D8.2) The Analyzer's own events must never count as trouble, see
      * is_trouble in analysis.rs. The system knows us by the name in the
-     * startup script, so we ask it. */
+     * startup script, so we ask it. (D9.4) The rules table
+     * fills the rest in, see ANALYZER_ReadRules. */
     ANALYZER_RememberOwnName();
 
     status = CFE_EVS_Register(NULL, 0, CFE_EVS_EventFilter_BINARY);
@@ -57,6 +50,27 @@ static int32 ANALYZER_Init(void)
         CFE_EVS_SendEvent(ANALYZER_PIPE_ERR_EID,
                           CFE_EVS_EventType_ERROR,
                           "Analyzer: cannot create pipe, 0x%08lX",
+                          (unsigned long)status);
+        return status;
+    }
+
+    /* (D9.5) Register the rules table and load the default file. This is the
+     * same two-step as in Black Box: registering says what the table looks
+     * like, loading puts values in it. */
+    status = CFE_TBL_Register(&ANALYZER_Data.RulesHandle,
+                              "Rules",
+                              sizeof(ANALYZER_Rules_t),
+                              CFE_TBL_OPT_DEFAULT,
+                              ANALYZER_ValidateRules);
+    if (status == CFE_SUCCESS)
+    {
+        status = CFE_TBL_Load(ANALYZER_Data.RulesHandle, CFE_TBL_SRC_FILE, "/cf/analyzer_rules.tbl");
+    }
+    if (status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(ANALYZER_TBL_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Analyzer: table setup failed, 0x%08lX",
                           (unsigned long)status);
         return status;
     }
@@ -118,6 +132,10 @@ void ANALYZER_AppMain(void)
     /* (D1.6) The loop is the real one: it wakes once a second so ES can stop us. */
     while (CFE_ES_RunLoop(&ANALYZER_Data.RunStatus))
     {
+        /* (D9.6) New rules only take effect here, never in the middle of an
+         * analysis. Same rule as for Black Box's table. */
+        CFE_TBL_Manage(ANALYZER_Data.RulesHandle);
+
         status = CFE_SB_ReceiveBuffer(&buf, ANALYZER_Data.Pipe, 1000);
         if (status == CFE_SUCCESS)
         {

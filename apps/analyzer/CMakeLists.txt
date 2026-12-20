@@ -2,7 +2,7 @@ project(ANALYZER_APP C)
 
 # (D1.1) The same recipe as Black Box: one add_cfe_app line. The Rust part
 # joins in later, and this file is where it will happen.
-add_cfe_app(analyzer fsw/src/analyzer_app.c fsw/src/analyzer_cmds.c)
+add_cfe_app(analyzer fsw/src/analyzer_app.c fsw/src/analyzer_cmds.c fsw/src/analyzer_rules.c)
 
 # (D1.2) Whenever a CMakeLists.txt or a file list changes, run
 #   make native_std.prep
@@ -34,6 +34,10 @@ add_custom_target(analyzer_rust
 
 add_dependencies(analyzer analyzer_rust)
 target_link_libraries(analyzer ${ANALYZER_RUST_LIB})
+
+# (D9.1) Turns the two fsw/tables files into analyzer_rules.tbl and
+# analyzer_strict.tbl, installed next to the app.
+add_cfe_tables(analyzer fsw/tables/analyzer_tbl.c fsw/tables/analyzer_tbl_strict.c)
 
 # (D1.3) We will read Black Box's records, so we depend on its library.
 add_cfe_app_dependency(analyzer blackbox_lib)

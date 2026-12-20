@@ -68,4 +68,8 @@ CompileTimeAssert(sizeof(ANALYZER_Rules_t) == 28, ANALYZER_Rules_t_is_28_bytes);
 /* (D5.2) Look through the whole recording and fill in the summary. */
 int32 analyzer_analyze(BLACKBOX_Record_t *buf, uint32 capacity, const ANALYZER_Rules_t *rules, ANALYZER_Summary_t *out);
 
+/* (D9.3) Ask Rust whether a set of rules makes sense. 0 is yes, otherwise a
+ * negative reason, the numbers are in rules.rs. */
+int32 analyzer_rules_check(const ANALYZER_Rules_t *rules);
+
 #endif /* ANALYZER_CORE_H */

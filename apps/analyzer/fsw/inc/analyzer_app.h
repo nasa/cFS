@@ -15,6 +15,8 @@ typedef struct
     uint8            CommandCounter;
     uint8            ErrorCounter;
     ANALYZER_Rules_t Rules;
+    CFE_TBL_Handle_t RulesHandle;
+    char             OwnName[BLACKBOX_APP_NAME_LEN];
 
     /* (D4.1) The copy of the ring that Rust fills in. Twelve kilobytes is too
      * much for a task stack, so it lives here, in the app's own memory. Init
@@ -24,6 +26,10 @@ typedef struct
 } ANALYZER_Data_t;
 
 extern ANALYZER_Data_t ANALYZER_Data;
+
+/* (D9.2) The rules table lives in analyzer_rules.c. */
+int32 ANALYZER_ValidateRules(void *table);
+bool  ANALYZER_ReadRules(ANALYZER_Rules_t *copy);
 
 void ANALYZER_ProcessCommand(const CFE_SB_Buffer_t *buf);
 void ANALYZER_AppMain(void);

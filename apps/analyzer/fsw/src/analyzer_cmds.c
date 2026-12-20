@@ -41,6 +41,14 @@ static void ANALYZER_Analyze(const CFE_SB_Buffer_t *buf)
         return;
     }
 
+    /* (D9.7) Fresh copy of the rules for every analysis. */
+    if (!ANALYZER_ReadRules(&ANALYZER_Data.Rules))
+    {
+        ANALYZER_Data.ErrorCounter++;
+        CFE_EVS_SendEvent(ANALYZER_TBL_ERR_EID, CFE_EVS_EventType_ERROR, "Analyzer: cannot read the rules table");
+        return;
+    }
+
     status = analyzer_analyze(ANALYZER_Data.Snapshot, BLACKBOX_LIB_CAPACITY, &ANALYZER_Data.Rules, &summary);
     if (status == ANALYZER_OK)
     {

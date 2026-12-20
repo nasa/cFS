@@ -15,6 +15,7 @@ pub mod ffi;
 // and "pub" lets other crates and C see what it exports.
 pub mod record;
 pub mod report;
+pub mod rules;
 pub mod text;
 pub mod timeline;
 

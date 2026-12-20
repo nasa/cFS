@@ -3,6 +3,7 @@ use crate::bb;
 use crate::events;
 use crate::record::{Record, APP_LEN};
 use crate::report::{self, ConsoleSink, FileSink};
+use crate::rules;
 use crate::text::LineBuf;
 use crate::timeline;
 use core::fmt::Write;
@@ -231,4 +232,23 @@ pub extern "C" fn analyzer_analyze(
     // whatever was there, and that is undefined behaviour for garbage.
     unsafe { out.write(summarize(records, &findings)) };
     OK
+}
+
+// (D9.14) The table service calls us, through a small C function, before it
+// accepts new rules. 0 means fine and anything else is a RulesError code. A
+// NULL pointer is the one mistake we cannot describe with a RulesError, so
+// it gets the argument error that every function here already uses.
+#[no_mangle]
+pub extern "C" fn analyzer_rules_check(rules: *const Rules) -> i32 {
+    if rules.is_null() {
+        return ERR_ARGUMENT;
+    }
+
+    // SAFETY: not null, and the table service passes the address of a table
+    // of exactly sizeof(Rules) bytes, which it registered with that size.
+    let rules = unsafe { &*rules };
+    match rules::check(rules) {
+        Ok(()) => OK,
+        Err(why) => why as i32,
+    }
 }

@@ -15,6 +15,9 @@
 #define ANALYZER_MID_ERR_EID    8
 #define ANALYZER_REPORT_INF_EID 9
 #define ANALYZER_REPORT_ERR_EID 10
+#define ANALYZER_TBL_ERR_EID    11
+#define ANALYZER_RULES_ERR_EID  12
+
 /* Rust sends 20 and 21. */
 
 #endif /* ANALYZER_EVENTIDS_H */
