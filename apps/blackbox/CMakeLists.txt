@@ -14,3 +14,8 @@ add_cfe_app_dependency(blackbox blackbox_lib)
 
 # (11.1) Turns fsw/tables/blackbox_tbl.c into blackbox_config.tbl and installs it with the app.
 add_cfe_tables(blackbox fsw/tables/blackbox_tbl.c fsw/tables/blackbox_tbl_errors.c)
+
+# (19.1) Unit tests for the app live in unit-test/, switched on the same way.
+if (ENABLE_UNIT_TESTS)
+  add_subdirectory(unit-test)
+endif (ENABLE_UNIT_TESTS)
