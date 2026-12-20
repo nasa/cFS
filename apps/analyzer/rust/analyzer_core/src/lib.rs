@@ -68,3 +68,6 @@ pub extern "C" fn rust_eh_personality() {}
 pub extern "C" fn analyzer_core_version() -> u32 {
     1
 }
+
+#[cfg(test)]
+mod tests;

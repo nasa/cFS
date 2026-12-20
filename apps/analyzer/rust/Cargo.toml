@@ -18,6 +18,13 @@
 members = ["analyzer_logic", "analyzer_core", "bbdump"]
 resolver = "2"
 
+# (D12.1) How to test, because a bare "cargo test" in this folder will not do:
+#   cargo test -p analyzer_logic -p bbdump     the rules and the file parser
+#   cargo test -p analyzer_core --lib          the border, with fakes for the C side
+# The border crate is a no_std static library, and the test profile asks for
+# unwinding panics, which a no_std library cannot provide unless it is built
+# as the test program itself. "--lib" does exactly that.
+
 # (D2.5) When something goes wrong in Rust code, "panic" is what happens. The
 # usual reaction is to unwind the stack and clean up, which needs a runtime
 # we do not have inside a cFS app. "abort" means: stop right there. It is

@@ -11,3 +11,6 @@ pub mod report;
 pub mod rules;
 pub mod text;
 pub mod timeline;
+
+#[cfg(test)]
+mod tests;

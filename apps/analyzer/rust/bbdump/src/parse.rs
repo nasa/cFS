@@ -189,3 +189,102 @@ fn record_from(b: &[u8]) -> Record {
         text,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // (D12.9) A file as Black Box writes it, built by hand, so every test can
+    // damage exactly one thing.
+    fn file(count: u32, body: &[u8]) -> Vec<u8> {
+        let mut f = Vec::new();
+        f.extend_from_slice(MAGIC);
+        f.extend_from_slice(&VERSION.to_le_bytes());
+        f.extend_from_slice(&(RECORD_LEN as u16).to_le_bytes());
+        f.extend_from_slice(&count.to_le_bytes());
+        f.extend_from_slice(&7u32.to_le_bytes());
+        f.extend_from_slice(&crc16(body).to_le_bytes());
+        f.extend_from_slice(body);
+        f
+    }
+
+    fn two_records() -> Vec<u8> {
+        let mut body = vec![0u8; 2 * RECORD_LEN];
+        body[0] = 1; // sequence 1
+        body[RECORD_LEN] = 2; // sequence 2
+        body[12..15].copy_from_slice(b"APP");
+        file(2, &body)
+    }
+
+    #[test]
+    fn crc_matches_the_published_check_value() {
+        // The standard test string for CRC-16/ARC, the algorithm cFE calls CRC_16.
+        assert_eq!(crc16(b"123456789"), 0xBB3D);
+    }
+
+    #[test]
+    fn a_good_file_parses() {
+        let p = parse(&two_records()).unwrap();
+        assert_eq!((p.records.len(), p.trigger_sequence), (2, 7));
+        assert_eq!((p.records[0].sequence, p.records[1].sequence), (1, 2));
+        assert_eq!(&p.records[0].app[..3], b"APP");
+    }
+
+    #[test]
+    fn an_empty_recording_is_fine() {
+        assert_eq!(parse(&file(0, &[])).unwrap().records.len(), 0);
+    }
+
+    #[test]
+    fn short_or_foreign_files_are_refused() {
+        assert_eq!(parse(&[]).err(), Some(ParseError::TooShort));
+        assert_eq!(parse(b"BBOX").err(), Some(ParseError::TooShort));
+        let mut f = two_records();
+        f[0] = b'X';
+        assert_eq!(parse(&f).err(), Some(ParseError::BadMagic));
+    }
+
+    #[test]
+    fn other_versions_and_record_sizes_are_refused() {
+        let mut f = two_records();
+        f[4] = 2;
+        assert_eq!(parse(&f).err(), Some(ParseError::BadVersion(2)));
+        let mut f = two_records();
+        f[6] = 100;
+        assert_eq!(parse(&f).err(), Some(ParseError::BadRecordSize(100)));
+    }
+
+    #[test]
+    fn a_lying_count_cannot_make_us_read_past_the_file() {
+        let mut f = two_records();
+        f[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(
+            parse(&f).err(),
+            Some(ParseError::LengthMismatch { .. })
+        ));
+        let mut f = two_records();
+        f.push(0); // one stray byte at the end
+        assert!(matches!(
+            parse(&f).err(),
+            Some(ParseError::LengthMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn a_single_flipped_bit_is_caught() {
+        let mut f = two_records();
+        f[HEADER_LEN + 50] ^= 1;
+        assert!(matches!(
+            parse(&f).err(),
+            Some(ParseError::BadChecksum { .. })
+        ));
+    }
+
+    #[test]
+    fn huge_files_are_not_read() {
+        assert_eq!(
+            parse(&vec![0u8; MAX_FILE + 1]).err(),
+            Some(ParseError::TooLong)
+        );
+    }
+}
