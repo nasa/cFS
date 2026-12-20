@@ -1,4 +1,5 @@
 #include "blackbox_app.h"
+#include "blackbox_eventids.h"
 
 void BLACKBOX_AppMain(void)
 {
@@ -7,7 +8,24 @@ void BLACKBOX_AppMain(void)
      * to something other than "run", the loop ends. */
     uint32 run_status = CFE_ES_RunStatus_APP_RUN;
 
-    OS_printf("BLACKBOX: started\n");
+    /* (3.2) Power of 10 rule 7 and JPL rule 14: the result of a call that can
+     * fail is checked, or deliberately thrown away with a (void) cast. The
+     * `if` below is the check. A call whose failure nobody notices is how a
+     * spacecraft ends up "working" with a part of it dead.
+     *
+     * (3.3) Before we can send an event we have to register with Event
+     * Services. NULL and 0 mean "no filters", we want to hear everything. */
+    if (CFE_EVS_Register(NULL, 0, CFE_EVS_EventFilter_BINARY) != CFE_SUCCESS)
+    {
+        /* (3.4) EVS itself is not working, so an event would go nowhere. The
+         * system log is the one place that is always there. */
+        CFE_ES_WriteToSysLog("BLACKBOX: could not register with EVS\n");
+        run_status = CFE_ES_RunStatus_APP_ERROR;
+    }
+    else
+    {
+        CFE_EVS_SendEvent(BLACKBOX_INIT_INF_EID, CFE_EVS_EventType_INFORMATION, "Black Box started");
+    }
 
     /* (2.5) Sleep a second per turn so we do not spin the CPU. We will replace
      * this with waiting for messages in the next chapter. (JPL rule 7 says a
