@@ -56,9 +56,10 @@ typedef struct
     uint16 BurstCount;
     uint16 BurstSeconds;
     uint16 RepeatCount;
+    char   IgnoreApp[BLACKBOX_APP_NAME_LEN]; /* (D8.1) events from this app are never trouble */
 } ANALYZER_Rules_t;
 
-CompileTimeAssert(sizeof(ANALYZER_Rules_t) == 8, ANALYZER_Rules_t_is_8_bytes);
+CompileTimeAssert(sizeof(ANALYZER_Rules_t) == 28, ANALYZER_Rules_t_is_28_bytes);
 
 #define ANALYZER_OK           0
 #define ANALYZER_ERR_ARGUMENT (-1)

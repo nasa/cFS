@@ -9,10 +9,12 @@
 pub mod analysis;
 pub mod bb;
 pub mod console;
+pub mod events;
 pub mod ffi;
 // (D3.3) A module is one file of the crate. This line pulls src/record.rs in,
 // and "pub" lets other crates and C see what it exports.
 pub mod record;
+pub mod report;
 pub mod text;
 pub mod timeline;
 

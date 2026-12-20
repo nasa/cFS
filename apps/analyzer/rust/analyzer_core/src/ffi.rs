@@ -1,7 +1,8 @@
-use crate::analysis::{self, name_of, Rules};
+use crate::analysis::{self, Findings, Rules};
 use crate::bb;
-use crate::console;
+use crate::events;
 use crate::record::{Record, APP_LEN};
+use crate::report::{self, ConsoleSink, FileSink};
 use crate::text::LineBuf;
 use crate::timeline;
 use core::fmt::Write;
@@ -73,43 +74,115 @@ pub const ERR_EMPTY: i32 = -2;
 const TIMELINE_BEFORE: usize = 5;
 const TIMELINE_AFTER: usize = 8;
 
-// (D7.6) For now the timeline goes to the console. A file comes soon, and
-// this function will be the thing that learns to write to one. Note that
-// win.start..win.end can never run past the slice: window() clamped it.
-fn print_timeline(records: &[Record], win: &timeline::Window) {
-    let trigger = &records[win.trigger];
-
-    for (i, rec) in records[win.start..win.end].iter().enumerate() {
-        let mut line = LineBuf::<128>::new();
-        let mark = if win.start + i == win.trigger {
-            '>'
-        } else {
-            ' '
-        };
-
-        // write! fills a LineBuf like printf fills a string. {:+4} means "a
-        // number, always with its sign, at least 4 wide", {:<10} "left aligned,
-        // 10 wide". write! gives back a Result, and "let _ =" says we looked and
-        // decided to ignore it: it cannot fail, the buffer cuts instead.
-        let _ = write!(
-            line,
-            "{} {:+4}s {:<10} {:>4} {:<8} ",
-            mark,
-            timeline::offset(rec, trigger),
-            core::str::from_utf8(name_of(&rec.app)).unwrap_or("?"),
-            rec.event_id,
-            timeline::type_name(rec.event_type)
-        );
-        line.push_untrusted(name_of(&rec.text));
-        console::line(&mut line);
-    }
-}
-
 // (D5.21) The last byte of every name we hand to C stays zero, so C can print
 // it as a string without any further checks. (D6.11) Three places needed it
 // by now, so it became a function.
 fn copy_name(to: &mut [u8; APP_LEN], from: &[u8; APP_LEN]) {
     to[..APP_LEN - 1].copy_from_slice(&from[..APP_LEN - 1]);
+}
+
+// (D8.9) What C gets back is a summary of the findings, nothing more. Doing
+// it in its own function keeps analyzer_analyze short (Power of 10 rule 4).
+fn summarize(records: &[Record], findings: &Findings) -> Summary {
+    let mut summary = Summary {
+        records: records.len() as u32,
+        errors: findings.scores.total,
+        worst_errors: 0,
+        worst_app: [0; APP_LEN],
+        burst_count: 0,
+        burst_app: [0; APP_LEN],
+        repeat_count: 0,
+        repeat_event: 0,
+        spare: 0,
+        repeat_app: [0; APP_LEN],
+        trigger_sequence: 0,
+        window_records: 0,
+    };
+
+    if let Some(worst) = findings.scores.worst() {
+        summary.worst_errors = worst.errors;
+        copy_name(&mut summary.worst_app, &worst.app);
+    }
+    if let Some(burst) = &findings.burst {
+        summary.burst_count = burst.count;
+        copy_name(&mut summary.burst_app, &burst.app);
+    }
+    if let Some(repeat) = &findings.repeat {
+        summary.repeat_count = repeat.count;
+        summary.repeat_event = repeat.event_id;
+        copy_name(&mut summary.repeat_app, &repeat.app);
+    }
+    if let Some(trigger) = findings.trigger {
+        let win = timeline::window(records.len(), trigger, TIMELINE_BEFORE, TIMELINE_AFTER);
+        summary.trigger_sequence = records[trigger].sequence;
+        summary.window_records = (win.end - win.start) as u32;
+    }
+    summary
+}
+
+// (D8.10) Write the report and tell the ground about it. The file is named
+// after the record where the trouble began, so the same incident always
+// gets the same name and a second analysis replaces the first, instead of
+// filling the disk with copies. The path is built here and not taken from
+// anyone: nothing a command says can choose where we write.
+// Read the match as a decision table: creating the file either gives Ok(file)
+// and we write, or Err(status) and we fall back. "return" leaves the function
+// early, and everything that reaches the end of the match is a failure.
+fn file_incident(records: &[Record], findings: &Findings, trigger: usize) {
+    let win = timeline::window(records.len(), trigger, TIMELINE_BEFORE, TIMELINE_AFTER);
+    let mut path = LineBuf::<64>::new();
+    let _ = write!(path, "/ram/incident_{:06}.txt", records[trigger].sequence);
+
+    let mut note = LineBuf::<122>::new();
+    match FileSink::create(&mut path) {
+        Ok(mut file) => {
+            report::write(&mut file, records, findings, &win);
+            if file.close() {
+                let _ = write!(note, "Incident at #{}: ", records[trigger].sequence);
+                describe(&mut note, findings);
+                let _ = write!(note, " Report: ");
+                note.push_untrusted(path.as_bytes());
+                events::send(events::INCIDENT_EID, events::INFORMATION, &mut note);
+                return;
+            }
+            report::remove(&mut path);
+            let _ = write!(note, "Incident report could not be written, file removed");
+        }
+        Err(status) => {
+            // (D8.11) No file, so the console gets the report instead, and
+            // the event says why. Better a report in the wrong place than none.
+            report::write(&mut ConsoleSink, records, findings, &win);
+            let _ = write!(
+                note,
+                "Incident report: cannot create file, status {}",
+                status
+            );
+        }
+    }
+    events::send(events::REPORT_ERR_EID, events::ERROR, &mut note);
+}
+
+// (D8.12) The one sentence an operator reads first. Event text is limited to
+// 122 bytes in total, so this is as short as it can be while still naming
+// who and how many.
+fn describe(note: &mut LineBuf<122>, findings: &Findings) {
+    match (&findings.burst, &findings.repeat) {
+        (Some(burst), _) => {
+            let _ = write!(note, "burst of {} from ", burst.count);
+            note.push_untrusted(analysis::name_of(&burst.app));
+        }
+        (None, Some(repeat)) => {
+            let _ = write!(
+                note,
+                "event {} repeated {} times from ",
+                repeat.event_id, repeat.count
+            );
+            note.push_untrusted(analysis::name_of(&repeat.app));
+        }
+        (None, None) => {
+            let _ = write!(note, "isolated errors");
+        }
+    }
 }
 
 // (D5.20) The main entry point. C passes in a buffer to use as scratch space, a
@@ -144,43 +217,10 @@ pub extern "C" fn analyzer_analyze(
     // (D6.12) "*rules" reads the struct the pointer points to, which is the one
     // unsafe operation here. Because Rules is Copy, the read makes a private
     // copy, and from the next line on we work with a normal Rust value.
-    let scores = analysis::score(records, &rules);
 
-    let mut summary = Summary {
-        records: count as u32,
-        errors: scores.total,
-        worst_errors: 0,
-        worst_app: [0; APP_LEN],
-        burst_count: 0,
-        burst_app: [0; APP_LEN],
-        repeat_count: 0,
-        repeat_event: 0,
-        spare: 0,
-        repeat_app: [0; APP_LEN],
-        trigger_sequence: 0,
-        window_records: 0,
-    };
-    if let Some(worst) = scores.worst() {
-        summary.worst_errors = worst.errors;
-        copy_name(&mut summary.worst_app, &worst.app);
-    }
-
-    let burst = analysis::find_burst(records, &rules);
-    if let Some(burst) = &burst {
-        summary.burst_count = burst.count;
-        copy_name(&mut summary.burst_app, &burst.app);
-    }
-    if let Some(repeat) = analysis::find_repeat(records, &rules) {
-        summary.repeat_count = repeat.count;
-        summary.repeat_event = repeat.event_id;
-        copy_name(&mut summary.repeat_app, &repeat.app);
-    }
-
-    if let Some(trigger) = timeline::find_trigger(records, &rules, &burst) {
-        let win = timeline::window(records.len(), trigger, TIMELINE_BEFORE, TIMELINE_AFTER);
-        summary.trigger_sequence = records[trigger].sequence;
-        summary.window_records = (win.end - win.start) as u32;
-        print_timeline(records, &win);
+    let findings = analysis::analyze(records, &rules);
+    if let Some(trigger) = findings.trigger {
+        file_incident(records, &findings, trigger);
     }
 
     // SAFETY: `out` is not null, and the caller promises it points to a
@@ -189,6 +229,6 @@ pub extern "C" fn analyzer_analyze(
     // read or drop the old contents, which matters because they may be
     // uninitialised: a plain "*out = summary" would first try to destroy
     // whatever was there, and that is undefined behaviour for garbage.
-    unsafe { out.write(summary) };
+    unsafe { out.write(summarize(records, &findings)) };
     OK
 }

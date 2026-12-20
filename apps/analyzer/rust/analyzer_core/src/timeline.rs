@@ -1,4 +1,4 @@
-use crate::analysis::{Burst, Rules};
+use crate::analysis::{is_trouble, Burst, Rules};
 use crate::record::Record;
 
 // (D7.11) Which record is "the" trigger? A fault leaves many marks, and the
@@ -12,7 +12,7 @@ pub fn find_trigger(records: &[Record], rules: &Rules, burst: &Option<Burst>) ->
     if let Some(b) = burst {
         return Some(b.first_index);
     }
-    records.iter().rposition(|r| r.event_type >= rules.min_type)
+    records.iter().rposition(|r| is_trouble(r, rules))
 }
 
 // (D7.12) A window is a range of positions in the recording, not a copy of the

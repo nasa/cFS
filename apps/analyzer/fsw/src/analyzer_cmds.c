@@ -65,19 +65,6 @@ static void ANALYZER_Analyze(const CFE_SB_Buffer_t *buf)
                               (unsigned)summary.WorstErrors,
                               (unsigned)summary.TriggerSequence);
         }
-
-        /* (D6.4) A pattern is only worth a line when there is one. */
-        if (summary.BurstCount > 0 || summary.RepeatCount > 0)
-        {
-            CFE_EVS_SendEvent(ANALYZER_FINDING_INF_EID,
-                              CFE_EVS_EventType_INFORMATION,
-                              "Analyzer: burst of %u from %s, event %u from %s seen %u times",
-                              (unsigned)summary.BurstCount,
-                              summary.BurstApp,
-                              (unsigned)summary.RepeatEvent,
-                              summary.RepeatApp,
-                              (unsigned)summary.RepeatCount);
-        }
     }
     else
     {

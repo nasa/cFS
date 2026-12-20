@@ -7,8 +7,9 @@ use crate::record::{Record, APP_LEN};
 // about memory at all.
 
 // (D6.5) What counts as trouble is now a setting and not a number buried in
-// the code. C owns the real values and hands us a pointer. All four fields are
-// u16, so the struct is eight bytes with no padding. It is repr(C) because C
+// the code. C owns the real values and hands us a pointer. The four numbers
+// are u16, so they take eight bytes and the name that follows starts on a
+// boundary of two with no padding. It is repr(C) because C
 // fills it in and Rust reads it: the same struct is ANALYZER_Rules_t in
 // analyzer_core.h. The text after // on a field is an ordinary comment.
 #[repr(C)]
@@ -18,9 +19,19 @@ pub struct Rules {
     pub burst_count: u16, // this many trouble events from one app ...
     pub burst_seconds: u16, // ... within this many seconds make a burst
     pub repeat_count: u16, // the same event this many times makes a repeat
+    pub ignore_app: [u8; APP_LEN], // (D8.3) events from this app are never trouble, "" for none
 }
 
-const _: () = assert!(core::mem::size_of::<Rules>() == 8);
+const _: () = assert!(core::mem::size_of::<Rules>() == 28);
+
+// (D8.4) Why would we ignore an app? Because of ourselves. From now on the
+// Analyzer talks: it sends events, and one of them says that writing a report
+// failed. Black Box records that event, an error starts a capture, and the
+// analysis of that capture finds an error from the Analyzer ... the same
+// loop that chapter C8 closed in Black Box. C passes our own name in here.
+pub fn is_trouble(rec: &Record, rules: &Rules) -> bool {
+    rec.event_type >= rules.min_type && name_of(&rec.app) != name_of(&rules.ignore_app)
+}
 
 // (D5.12) How many different apps we keep a score for. A fixed number, because
 // there is no heap in here: Power of 10 rule 3, JPL rule 5. A cFS system of
@@ -98,7 +109,7 @@ impl Scores {
     }
 
     pub fn add(&mut self, rec: &Record, rules: &Rules) {
-        if rec.event_type < rules.min_type {
+        if !is_trouble(rec, rules) {
             return;
         }
         self.total += 1;
@@ -162,7 +173,7 @@ pub fn find_burst(records: &[Record], rules: &Rules) -> Option<Burst> {
     let mut best: Option<Burst> = None;
 
     for (i, first) in records.iter().enumerate() {
-        if first.event_type < rules.min_type {
+        if !is_trouble(first, rules) {
             continue;
         }
         let mut count = 0u32;
@@ -171,7 +182,7 @@ pub fn find_burst(records: &[Record], rules: &Rules) -> Option<Burst> {
             // an earlier one would wrap around to a huge number instead of
             // going negative. saturating_sub stops at zero.
             let age = later.seconds.saturating_sub(first.seconds);
-            if later.event_type >= rules.min_type
+            if is_trouble(later, rules)
                 && name_of(&later.app) == name_of(&first.app)
                 && age <= rules.burst_seconds as u32
             {
@@ -197,7 +208,7 @@ pub fn find_repeat(records: &[Record], rules: &Rules) -> Option<Repeat> {
     let mut best: Option<Repeat> = None;
 
     for first in records {
-        if first.event_type < rules.min_type {
+        if !is_trouble(first, rules) {
             continue;
         }
         // (D6.9) Only trouble is counted. Event 7 from an app can be an error
@@ -222,4 +233,26 @@ pub fn find_repeat(records: &[Record], rules: &Rules) -> Option<Repeat> {
         }
     }
     best
+}
+
+// (D8.5) Everything an analysis finds, in one value, so the part that reports
+// does not have to run the rules again or know how they work.
+pub struct Findings {
+    pub scores: Scores,
+    pub burst: Option<Burst>,
+    pub repeat: Option<Repeat>,
+    pub trigger: Option<usize>,
+}
+
+pub fn analyze(records: &[Record], rules: &Rules) -> Findings {
+    let burst = find_burst(records, rules);
+    let repeat = find_repeat(records, rules);
+    let trigger = crate::timeline::find_trigger(records, rules, &burst);
+
+    Findings {
+        scores: score(records, rules),
+        burst,
+        repeat,
+        trigger,
+    }
 }

@@ -7,6 +7,17 @@
  * this struct, defined in analyzer_app.h, exactly as in Black Box (chapter C4). */
 ANALYZER_Data_t ANALYZER_Data;
 
+static void ANALYZER_RememberOwnName(void)
+{
+    CFE_ES_AppId_t id;
+
+    if (CFE_ES_GetAppID(&id) != CFE_SUCCESS
+        || CFE_ES_GetAppName(ANALYZER_Data.Rules.IgnoreApp, id, sizeof(ANALYZER_Data.Rules.IgnoreApp)) != CFE_SUCCESS)
+    {
+        ANALYZER_Data.Rules.IgnoreApp[0] = '\0';
+    }
+}
+
 static int32 ANALYZER_Init(void)
 {
     int32 status;
@@ -24,6 +35,11 @@ static int32 ANALYZER_Init(void)
     ANALYZER_Data.Rules.BurstCount   = 5;
     ANALYZER_Data.Rules.BurstSeconds = 10;
     ANALYZER_Data.Rules.RepeatCount  = 4;
+
+    /* (D8.2) The Analyzer's own events must never count as trouble, see
+     * is_trouble in analysis.rs. The system knows us by the name in the
+     * startup script, so we ask it. */
+    ANALYZER_RememberOwnName();
 
     status = CFE_EVS_Register(NULL, 0, CFE_EVS_EventFilter_BINARY);
     if (status != CFE_SUCCESS)
