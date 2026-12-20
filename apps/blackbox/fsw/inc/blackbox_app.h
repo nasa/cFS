@@ -33,6 +33,12 @@ void BLACKBOX_ProcessCommand(const CFE_SB_Buffer_t *buf);
 int32 BLACKBOX_ValidateConfig(void *table);
 bool  BLACKBOX_ShouldRecord(const BLACKBOX_Record_t *rec);
 
+/* (13.1) Writing the recording to disk lives in blackbox_save.c. Files may
+ * only go into this directory, see the reason in blackbox_save.c. */
+#define BLACKBOX_SAVE_DIR "/ram/"
+
+int32 BLACKBOX_SaveToFile(const char *name);
+
 /* cFE looks for exactly this function name, because the startup script
  * will name it. Nobody else calls it. */
 void BLACKBOX_AppMain(void);

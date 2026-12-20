@@ -18,12 +18,24 @@
 #define BLACKBOX_CLEAR_CC          2 /* (10.1) forget everything recorded so far */
 #define BLACKBOX_FREEZE_CC         3 /* (10.2) stop recording, keep what we have */
 #define BLACKBOX_RESUME_CC         4
+#define BLACKBOX_SAVE_CC           5 /* (13.2) write the recording to a file */
 
 /* (8.5) Commands that carry nothing but the header all share one shape. */
 typedef struct
 {
     CFE_MSG_CommandHeader_t CommandHeader;
 } BLACKBOX_NoArgsCmd_t;
+
+/* (13.3) Save carries one argument, the name of the file to write. The
+ * array has a fixed size so the whole command always has the same length,
+ * which is what makes the length check in the handler possible. */
+#define BLACKBOX_FILENAME_LEN 64
+
+typedef struct
+{
+    CFE_MSG_CommandHeader_t CommandHeader;
+    char                    Filename[BLACKBOX_FILENAME_LEN];
+} BLACKBOX_SaveCmd_t;
 
 /* (8.6) Housekeeping: the few numbers the ground checks to see we are alive.
  * Sizes are chosen so that there are no hidden padding bytes, 1+1+2+4+1+3 = 12. */

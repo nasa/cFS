@@ -69,6 +69,46 @@ static void BLACKBOX_SetFrozen(const CFE_SB_Buffer_t *buf, bool frozen)
     }
 }
 
+/* (13.4) The file name comes from outside, so it gets the same suspicion as
+ * a length does: it must end inside its array before anyone reads it as a
+ * string. Whether the path is acceptable is for the save code to say. */
+static void BLACKBOX_Save(const CFE_SB_Buffer_t *buf)
+{
+    const BLACKBOX_SaveCmd_t *cmd = (const BLACKBOX_SaveCmd_t *)buf;
+    int32                     status;
+
+    if (!BLACKBOX_LengthIsOk(buf, sizeof(BLACKBOX_SaveCmd_t)))
+    {
+        return;
+    }
+
+    if (memchr(cmd->Filename, '\0', sizeof(cmd->Filename)) == NULL)
+    {
+        CFE_EVS_SendEvent(BLACKBOX_SAVE_ERR_EID, CFE_EVS_EventType_ERROR, "Black Box: file name is not terminated");
+        BLACKBOX_Data.ErrorCounter++;
+        return;
+    }
+
+    status = BLACKBOX_SaveToFile(cmd->Filename);
+    if (status != OS_SUCCESS)
+    {
+        CFE_EVS_SendEvent(BLACKBOX_SAVE_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Black Box: cannot save to '%s', %d",
+                          cmd->Filename,
+                          (int)status);
+        BLACKBOX_Data.ErrorCounter++;
+        return;
+    }
+
+    BLACKBOX_Data.CommandCounter++;
+    CFE_EVS_SendEvent(BLACKBOX_SAVE_INF_EID,
+                      CFE_EVS_EventType_INFORMATION,
+                      "Black Box: saved %u records to '%s'",
+                      (unsigned)BLACKBOX_LIB_Count(),
+                      cmd->Filename);
+}
+
 /* (8.13) Housekeeping goes out whenever somebody asks for it. Once the
  * scheduler knows about us (the next step) it asks every five seconds;
  * until then we can ask by hand. */
@@ -108,6 +148,9 @@ static void BLACKBOX_ProcessGroundCommand(const CFE_SB_Buffer_t *buf)
             break;
         case BLACKBOX_RESET_COUNTERS_CC:
             BLACKBOX_ResetCounters(buf);
+            break;
+        case BLACKBOX_SAVE_CC:
+            BLACKBOX_Save(buf);
             break;
         case BLACKBOX_CLEAR_CC:
             BLACKBOX_Clear(buf);

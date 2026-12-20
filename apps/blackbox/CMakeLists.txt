@@ -4,7 +4,7 @@ project(BLACKBOX_APP C)
 # Every .c file of the app has to be listed here. A file that is not listed
 # is never compiled, and the first sign is a linker error about a function
 # that "does not exist" although you can see it.
-add_cfe_app(blackbox fsw/src/blackbox_app.c fsw/src/blackbox_cmds.c fsw/src/blackbox_filter.c)
+add_cfe_app(blackbox fsw/src/blackbox_app.c fsw/src/blackbox_cmds.c fsw/src/blackbox_filter.c fsw/src/blackbox_save.c)
 
 target_include_directories(blackbox PUBLIC fsw/inc)
 
