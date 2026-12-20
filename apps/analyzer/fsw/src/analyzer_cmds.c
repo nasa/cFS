@@ -58,11 +58,12 @@ static void ANALYZER_Analyze(const CFE_SB_Buffer_t *buf)
         {
             CFE_EVS_SendEvent(ANALYZER_REPORT_INF_EID,
                               CFE_EVS_EventType_INFORMATION,
-                              "Analyzer: %u records, %u errors, most from %s (%u)",
+                              "Analyzer: %u records, %u errors, most from %s (%u), trouble began at #%u",
                               (unsigned)summary.Records,
                               (unsigned)summary.Errors,
                               summary.WorstApp,
-                              (unsigned)summary.WorstErrors);
+                              (unsigned)summary.WorstErrors,
+                              (unsigned)summary.TriggerSequence);
         }
 
         /* (D6.4) A pattern is only worth a line when there is one. */

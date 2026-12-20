@@ -42,9 +42,11 @@ typedef struct
     uint16 RepeatEvent;
     uint16 Spare;
     char   RepeatApp[BLACKBOX_APP_NAME_LEN];
+    uint32 TriggerSequence; /* (D7.1) record where the trouble began, 0 for none */
+    uint32 WindowRecords;   /* how many records the timeline covers */
 } ANALYZER_Summary_t;
 
-CompileTimeAssert(sizeof(ANALYZER_Summary_t) == 84, ANALYZER_Summary_t_is_84_bytes);
+CompileTimeAssert(sizeof(ANALYZER_Summary_t) == 92, ANALYZER_Summary_t_is_92_bytes);
 
 /* (D6.2) What counts as trouble, and how much of it makes a pattern. Rust
  * reads this struct, C owns it. */

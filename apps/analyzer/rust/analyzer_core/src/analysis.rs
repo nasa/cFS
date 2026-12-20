@@ -50,9 +50,9 @@ pub struct Scores {
 // arrays would be wrong if the bytes after the zero were ever different.
 // The result &[u8] is a slice that borrows from the argument: it points into
 // the same memory and cannot outlive it. Rust works out the connection by itself.
-fn name_of(app: &[u8; APP_LEN]) -> &[u8] {
-    let end = app.iter().position(|&b| b == 0).unwrap_or(APP_LEN);
-    &app[..end]
+pub fn name_of(field: &[u8]) -> &[u8] {
+    let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+    &field[..end]
 }
 
 // (D5.15) "impl Scores" is where the functions that belong to the type live.
@@ -133,7 +133,7 @@ pub fn score(records: &[Record], rules: &Rules) -> Scores {
 pub struct Burst {
     pub app: [u8; APP_LEN],
     pub count: u32,
-    pub first_seconds: u32,
+    pub first_index: usize, // (D7.2) position in the recording, the timeline starts from here
 }
 
 #[derive(Clone, Copy)]
@@ -182,7 +182,7 @@ pub fn find_burst(records: &[Record], rules: &Rules) -> Option<Burst> {
             best = Some(Burst {
                 app: first.app,
                 count,
-                first_seconds: first.seconds,
+                first_index: i,
             });
         }
     }

@@ -1,6 +1,10 @@
-use crate::analysis::{self, Rules};
+use crate::analysis::{self, name_of, Rules};
 use crate::bb;
+use crate::console;
 use crate::record::{Record, APP_LEN};
+use crate::text::LineBuf;
+use crate::timeline;
+use core::fmt::Write;
 
 // (D4.8) The border, seen from the Rust side. C hands us raw pointers,
 // because that is all C has. We turn them into a slice exactly once, here,
@@ -51,9 +55,11 @@ pub struct Summary {
     pub repeat_event: u16,
     pub spare: u16,
     pub repeat_app: [u8; APP_LEN],
+    pub trigger_sequence: u32, // (D7.4) Black Box's sequence number of the record where it began, 0 for none
+    pub window_records: u32,   // how many records the timeline covers
 }
 
-const _: () = assert!(core::mem::size_of::<Summary>() == 84);
+const _: () = assert!(core::mem::size_of::<Summary>() == 92);
 
 // (D5.19) Results are plain numbers, the way C functions report them: zero is
 // fine, anything else says what went wrong. The same names exist in
@@ -61,6 +67,43 @@ const _: () = assert!(core::mem::size_of::<Summary>() == 84);
 pub const OK: i32 = 0;
 pub const ERR_ARGUMENT: i32 = -1;
 pub const ERR_EMPTY: i32 = -2;
+
+// (D7.5) Five records of lead-up and eight of aftermath. Black Box keeps
+// eight after a trigger as well, which is why the numbers match.
+const TIMELINE_BEFORE: usize = 5;
+const TIMELINE_AFTER: usize = 8;
+
+// (D7.6) For now the timeline goes to the console. A file comes soon, and
+// this function will be the thing that learns to write to one. Note that
+// win.start..win.end can never run past the slice: window() clamped it.
+fn print_timeline(records: &[Record], win: &timeline::Window) {
+    let trigger = &records[win.trigger];
+
+    for (i, rec) in records[win.start..win.end].iter().enumerate() {
+        let mut line = LineBuf::<128>::new();
+        let mark = if win.start + i == win.trigger {
+            '>'
+        } else {
+            ' '
+        };
+
+        // write! fills a LineBuf like printf fills a string. {:+4} means "a
+        // number, always with its sign, at least 4 wide", {:<10} "left aligned,
+        // 10 wide". write! gives back a Result, and "let _ =" says we looked and
+        // decided to ignore it: it cannot fail, the buffer cuts instead.
+        let _ = write!(
+            line,
+            "{} {:+4}s {:<10} {:>4} {:<8} ",
+            mark,
+            timeline::offset(rec, trigger),
+            core::str::from_utf8(name_of(&rec.app)).unwrap_or("?"),
+            rec.event_id,
+            timeline::type_name(rec.event_type)
+        );
+        line.push_untrusted(name_of(&rec.text));
+        console::line(&mut line);
+    }
+}
 
 // (D5.21) The last byte of every name we hand to C stays zero, so C can print
 // it as a string without any further checks. (D6.11) Three places needed it
@@ -114,13 +157,16 @@ pub extern "C" fn analyzer_analyze(
         repeat_event: 0,
         spare: 0,
         repeat_app: [0; APP_LEN],
+        trigger_sequence: 0,
+        window_records: 0,
     };
     if let Some(worst) = scores.worst() {
         summary.worst_errors = worst.errors;
         copy_name(&mut summary.worst_app, &worst.app);
     }
 
-    if let Some(burst) = analysis::find_burst(records, &rules) {
+    let burst = analysis::find_burst(records, &rules);
+    if let Some(burst) = &burst {
         summary.burst_count = burst.count;
         copy_name(&mut summary.burst_app, &burst.app);
     }
@@ -128,6 +174,13 @@ pub extern "C" fn analyzer_analyze(
         summary.repeat_count = repeat.count;
         summary.repeat_event = repeat.event_id;
         copy_name(&mut summary.repeat_app, &repeat.app);
+    }
+
+    if let Some(trigger) = timeline::find_trigger(records, &rules, &burst) {
+        let win = timeline::window(records.len(), trigger, TIMELINE_BEFORE, TIMELINE_AFTER);
+        summary.trigger_sequence = records[trigger].sequence;
+        summary.window_records = (win.end - win.start) as u32;
+        print_timeline(records, &win);
     }
 
     // SAFETY: `out` is not null, and the caller promises it points to a
