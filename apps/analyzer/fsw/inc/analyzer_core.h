@@ -28,4 +28,23 @@ bool analyzer_layout_ok(uint32 size, uint32 app_offset, uint32 text_offset);
  * sizeof(element) and never a number they typed. */
 uint32 analyzer_snapshot(BLACKBOX_Record_t *buf, uint32 capacity);
 
+/* (D5.1) The answer of an analysis. Same fields, same order and same size as
+ * the Summary struct in ffi.rs. The assert is the C half of the check. */
+typedef struct
+{
+    uint32 Records;
+    uint32 Errors;
+    uint32 WorstErrors;
+    char   WorstApp[BLACKBOX_APP_NAME_LEN]; /* always ends in a zero byte */
+} ANALYZER_Summary_t;
+
+CompileTimeAssert(sizeof(ANALYZER_Summary_t) == 32, ANALYZER_Summary_t_is_32_bytes);
+
+#define ANALYZER_OK           0
+#define ANALYZER_ERR_ARGUMENT (-1)
+#define ANALYZER_ERR_EMPTY    (-2) /* Black Box has nothing recorded yet */
+
+/* (D5.2) Look through the whole recording and fill in the summary. */
+int32 analyzer_analyze(BLACKBOX_Record_t *buf, uint32 capacity, ANALYZER_Summary_t *out);
+
 #endif /* ANALYZER_CORE_H */

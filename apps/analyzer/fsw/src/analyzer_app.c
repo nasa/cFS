@@ -37,6 +37,17 @@ static int32 ANALYZER_Init(void)
         return status;
     }
 
+    /* (D5.5) Orders from the ground arrive on this message ID. */
+    status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(ANALYZER_CMD_MID), ANALYZER_Data.Pipe);
+    if (status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(ANALYZER_SUB_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Analyzer: cannot subscribe, 0x%08lX",
+                          (unsigned long)status);
+        return status;
+    }
+
     /* (D3.2) Before anything reads a record through Rust, ask whether Rust
      * sees the same record as we do. If somebody changes the C struct and
      * forgets the Rust one, we stop at start-up with a clear message,
@@ -80,12 +91,18 @@ void ANALYZER_AppMain(void)
         ANALYZER_Data.RunStatus = CFE_ES_RunStatus_APP_ERROR;
     }
 
-    /* (D1.11) Nothing subscribed yet, so nothing will arrive. The loop is
-     * still the real one: it wakes once a second so ES can stop us. */
+    /* (D1.6) The loop is the real one: it wakes once a second so ES can stop us. */
     while (CFE_ES_RunLoop(&ANALYZER_Data.RunStatus))
     {
         status = CFE_SB_ReceiveBuffer(&buf, ANALYZER_Data.Pipe, 1000);
-        if (status != CFE_SUCCESS && status != CFE_SB_TIME_OUT)
+        if (status == CFE_SUCCESS)
+        {
+            /* (D5.6) Only one message ID is subscribed so far, so everything
+             * that arrives is a command. When a second one is added, this has to
+             * look at the ID first, and a later commit does. */
+            ANALYZER_ProcessCommand(buf);
+        }
+        else if (status != CFE_SB_TIME_OUT)
         {
             CFE_EVS_SendEvent(ANALYZER_PIPE_ERR_EID,
                               CFE_EVS_EventType_ERROR,

@@ -6,6 +6,7 @@
 // attribute that applies to the whole crate, and cfg_attr means "only when".
 #![cfg_attr(not(test), no_std)]
 
+pub mod analysis;
 pub mod bb;
 pub mod ffi;
 // (D3.3) A module is one file of the crate. This line pulls src/record.rs in,
@@ -40,6 +41,20 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
     unsafe { CFE_ES_ExitApp(3) };
     loop {}
 }
+
+// (D5.22) The first time real code (slices, bounds checks) joined the library,
+// cFE refused to load the app: "undefined symbol: rust_eh_personality". Rust's
+// own "core" library ships already compiled, with the option to unwind the
+// stack on a panic, and the code that handles that expects this function to
+// exist. We set panic to "abort", so it is never called, but the linker
+// still looks for it. An empty function satisfies the linker and nothing
+// else. The name is fixed by the compiler, hence the no_mangle. If your own
+// build ever fails to load with some other "undefined symbol: rust_...", the
+// cause is the same: a piece of the precompiled core library wants a hook
+// that a no_std build must provide itself.
+#[cfg(not(test))]
+#[no_mangle]
+pub extern "C" fn rust_eh_personality() {}
 
 // (D2.10) The first function C can call. Three things in one line. "pub" makes
 // it visible outside the crate. "extern "C"" picks the C calling convention,

@@ -3,6 +3,8 @@
 
 #include "cfe.h"
 #include "blackbox_lib.h"
+#include "analyzer_core.h"
+#include "analyzer_msgs.h"
 
 /* (D1.4) What the app remembers between turns of its loop, in one struct,
  * exactly like Black Box does it. */
@@ -10,6 +12,8 @@ typedef struct
 {
     uint32          RunStatus;
     CFE_SB_PipeId_t Pipe;
+    uint8           CommandCounter;
+    uint8           ErrorCounter;
 
     /* (D4.1) The copy of the ring that Rust fills in. Twelve kilobytes is too
      * much for a task stack, so it lives here, in the app's own memory. Init
@@ -20,6 +24,7 @@ typedef struct
 
 extern ANALYZER_Data_t ANALYZER_Data;
 
+void ANALYZER_ProcessCommand(const CFE_SB_Buffer_t *buf);
 void ANALYZER_AppMain(void);
 
 #endif /* ANALYZER_APP_H */

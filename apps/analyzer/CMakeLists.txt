@@ -2,7 +2,7 @@ project(ANALYZER_APP C)
 
 # (D1.1) The same recipe as Black Box: one add_cfe_app line. The Rust part
 # joins in later, and this file is where it will happen.
-add_cfe_app(analyzer fsw/src/analyzer_app.c)
+add_cfe_app(analyzer fsw/src/analyzer_app.c fsw/src/analyzer_cmds.c)
 
 # (D1.2) Whenever a CMakeLists.txt or a file list changes, run
 #   make native_std.prep
