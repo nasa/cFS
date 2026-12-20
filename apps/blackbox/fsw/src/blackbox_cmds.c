@@ -1,0 +1,122 @@
+#include "blackbox_app.h"
+#include "blackbox_eventids.h"
+
+/* (8.11) Never trust the ground, or a bug in another app, to send the right
+ * number of bytes. If the size is wrong we do not look at the contents at
+ * all, because we would be reading memory that is not ours. */
+static bool BLACKBOX_LengthIsOk(const CFE_SB_Buffer_t *buf, size_t expected)
+{
+    CFE_MSG_Size_t actual = 0;
+
+    /* (8.12) JPL rule 15 asks every function to check what it is given before
+     * using it. For a command, that means size first, contents second.
+     * JPL rule 14 asks for the result of GetSize to be checked too. */
+    if (CFE_MSG_GetSize(&buf->Msg, &actual) != CFE_SUCCESS || actual != expected)
+    {
+        CFE_EVS_SendEvent(BLACKBOX_LEN_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Black Box: bad command length, got %u bytes, expected %u",
+                          (unsigned)actual,
+                          (unsigned)expected);
+        BLACKBOX_Data.ErrorCounter++;
+        return false;
+    }
+    return true;
+}
+
+static void BLACKBOX_Noop(const CFE_SB_Buffer_t *buf)
+{
+    if (BLACKBOX_LengthIsOk(buf, sizeof(BLACKBOX_NoArgsCmd_t)))
+    {
+        BLACKBOX_Data.CommandCounter++;
+        CFE_EVS_SendEvent(BLACKBOX_NOOP_INF_EID, CFE_EVS_EventType_INFORMATION, "Black Box: no-op command");
+    }
+}
+
+static void BLACKBOX_ResetCounters(const CFE_SB_Buffer_t *buf)
+{
+    if (BLACKBOX_LengthIsOk(buf, sizeof(BLACKBOX_NoArgsCmd_t)))
+    {
+        BLACKBOX_Data.CommandCounter = 0;
+        BLACKBOX_Data.ErrorCounter   = 0;
+        CFE_EVS_SendEvent(BLACKBOX_RESET_INF_EID, CFE_EVS_EventType_INFORMATION, "Black Box: counters reset");
+    }
+}
+
+/* (8.13) Housekeeping goes out whenever somebody asks for it. Once the
+ * scheduler knows about us (the next step) it asks every five seconds;
+ * until then we can ask by hand. */
+static void BLACKBOX_SendHousekeeping(const CFE_SB_Buffer_t *buf)
+{
+    if (BLACKBOX_LengthIsOk(buf, sizeof(BLACKBOX_NoArgsCmd_t)))
+    {
+        BLACKBOX_HkPayload_t *hk = &BLACKBOX_Data.HkTlm.Payload;
+
+        hk->CommandCounter = BLACKBOX_Data.CommandCounter;
+        hk->ErrorCounter   = BLACKBOX_Data.ErrorCounter;
+        hk->RecordCount    = (uint16)BLACKBOX_LIB_Count();
+        hk->EventsSeen     = BLACKBOX_Data.EventsSeen;
+
+        /* (8.14) Timestamp it, then put it on the bus. TransmitMsg copies the
+         * data, so reusing the same struct next time is fine. */
+        CFE_SB_TimeStampMsg(CFE_MSG_PTR(BLACKBOX_Data.HkTlm.TelemetryHeader));
+        CFE_SB_TransmitMsg(CFE_MSG_PTR(BLACKBOX_Data.HkTlm.TelemetryHeader), true);
+    }
+}
+
+static void BLACKBOX_ProcessGroundCommand(const CFE_SB_Buffer_t *buf)
+{
+    CFE_MSG_FcnCode_t code = 0;
+
+    if (CFE_MSG_GetFcnCode(&buf->Msg, &code) != CFE_SUCCESS)
+    {
+        BLACKBOX_Data.ErrorCounter++;
+        return;
+    }
+
+    switch (code)
+    {
+        case BLACKBOX_NOOP_CC:
+            BLACKBOX_Noop(buf);
+            break;
+        case BLACKBOX_RESET_COUNTERS_CC:
+            BLACKBOX_ResetCounters(buf);
+            break;
+        default:
+            /* (8.15) An unknown code is an error, and it is counted as one. */
+            CFE_EVS_SendEvent(BLACKBOX_CC_ERR_EID,
+                              CFE_EVS_EventType_ERROR,
+                              "Black Box: unknown command code %d",
+                              (int)code);
+            BLACKBOX_Data.ErrorCounter++;
+            break;
+    }
+}
+
+void BLACKBOX_ProcessCommand(const CFE_SB_Buffer_t *buf)
+{
+    CFE_SB_MsgId_t id = CFE_SB_INVALID_MSG_ID;
+
+    if (CFE_MSG_GetMsgId(&buf->Msg, &id) != CFE_SUCCESS)
+    {
+        BLACKBOX_Data.ErrorCounter++;
+        return;
+    }
+
+    switch (CFE_SB_MsgIdToValue(id))
+    {
+        case BLACKBOX_CMD_MID:
+            BLACKBOX_ProcessGroundCommand(buf);
+            break;
+        case BLACKBOX_SEND_HK_MID:
+            BLACKBOX_SendHousekeeping(buf);
+            break;
+        default:
+            CFE_EVS_SendEvent(BLACKBOX_MID_ERR_EID,
+                              CFE_EVS_EventType_ERROR,
+                              "Black Box: unexpected message ID 0x%X",
+                              (unsigned)CFE_SB_MsgIdToValue(id));
+            BLACKBOX_Data.ErrorCounter++;
+            break;
+    }
+}

@@ -1,7 +1,10 @@
 project(BLACKBOX_APP C)
 
-# (2.1) One .c file for now. We will add more as the app grows.
-add_cfe_app(blackbox fsw/src/blackbox_app.c)
+# (2.1) We started with one .c file, and (8.1) the commands got their own.
+# Every .c file of the app has to be listed here. A file that is not listed
+# is never compiled, and the first sign is a linker error about a function
+# that "does not exist" although you can see it.
+add_cfe_app(blackbox fsw/src/blackbox_app.c fsw/src/blackbox_cmds.c)
 
 target_include_directories(blackbox PUBLIC fsw/inc)
 

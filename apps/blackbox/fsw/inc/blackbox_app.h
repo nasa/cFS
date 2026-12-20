@@ -6,17 +6,25 @@
 #include "cfe_evs_msg.h"
 #include <string.h>
 #include "blackbox_lib.h"
+#include "blackbox_msgs.h"
 
 /* (4.1) Everything the app remembers between two turns of the loop lives in
  * one struct. One global of this type is easier to follow than a dozen loose
  * variables, and it is what the sample app does too. */
 typedef struct
 {
-    uint32          RunStatus;
-    CFE_SB_PipeId_t Pipe;
+    uint32           RunStatus;
+    CFE_SB_PipeId_t  Pipe;
+    uint8            CommandCounter;
+    uint8            ErrorCounter;
+    uint32           EventsSeen;
+    BLACKBOX_HkTlm_t HkTlm;
 } BLACKBOX_Data_t;
 
 extern BLACKBOX_Data_t BLACKBOX_Data;
+
+/* (8.2) The command code lives in its own file, as the sample app does. */
+void BLACKBOX_ProcessCommand(const CFE_SB_Buffer_t *buf);
 
 /* cFE looks for exactly this function name, because the startup script
  * will name it. Nobody else calls it. */

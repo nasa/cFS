@@ -1,9 +1,47 @@
 #include "blackbox_app.h"
 #include "blackbox_eventids.h"
 
-#define BLACKBOX_PIPE_DEPTH 32
+#define BLACKBOX_PIPE_DEPTH        32
+#define BLACKBOX_DEFAULT_MSG_LIMIT 4
 
 BLACKBOX_Data_t BLACKBOX_Data;
+
+/* (8.7) Subscribing is done three times, and every time we want the same
+ * thing if it fails: an event that says which message ID it was. That was
+ * three copies of eleven lines, and the first Init had grown past the 60
+ * lines that Power of 10 rule 4 and JPL rule 25 allow a function, so the
+ * copies became one function. "Limit" is how many copies of this message
+ * the bus may queue for us at once; 4 is what a plain CFE_SB_Subscribe uses. */
+static int32 BLACKBOX_Subscribe(uint32 mid_value, uint16 limit)
+{
+    int32 status = CFE_SB_SubscribeEx(CFE_SB_ValueToMsgId(mid_value), BLACKBOX_Data.Pipe, CFE_SB_DEFAULT_QOS, limit);
+
+    if (status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(BLACKBOX_SUB_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Black Box: cannot subscribe to 0x%X, 0x%08lX",
+                          (unsigned)mid_value,
+                          (unsigned long)status);
+    }
+    return status;
+}
+
+/* (4.4) A pipe is our mailbox. Messages other apps publish are copied
+ * here, up to the depth we ask for, and wait until we read them. */
+static int32 BLACKBOX_CreatePipe(void)
+{
+    int32 status = CFE_SB_CreatePipe(&BLACKBOX_Data.Pipe, BLACKBOX_PIPE_DEPTH, "BLACKBOX_PIPE");
+
+    if (status != CFE_SUCCESS)
+    {
+        CFE_EVS_SendEvent(BLACKBOX_PIPE_ERR_EID,
+                          CFE_EVS_EventType_ERROR,
+                          "Black Box: cannot create pipe, 0x%08lX",
+                          (unsigned long)status);
+    }
+    return status;
+}
 
 /* (4.2) Init does the one-time setup and returns a status instead of
  * deciding what to do about a failure. The caller decides. */
@@ -28,28 +66,35 @@ static int32 BLACKBOX_Init(void)
         return status;
     }
 
-    /* (4.4) A pipe is our mailbox. Messages other apps publish are copied
-     * here, up to the depth we ask for, and wait until we read them. */
-    status = CFE_SB_CreatePipe(&BLACKBOX_Data.Pipe, BLACKBOX_PIPE_DEPTH, "BLACKBOX_PIPE");
+    status = BLACKBOX_CreatePipe();
     if (status != CFE_SUCCESS)
     {
-        CFE_EVS_SendEvent(BLACKBOX_PIPE_ERR_EID,
-                          CFE_EVS_EventType_ERROR,
-                          "Black Box: cannot create pipe, 0x%08lX",
-                          (unsigned long)status);
         return status;
+    }
+
+    /* (8.8) Housekeeping starts life as an empty packet with the right ID
+     * and size. MSG_Init fills in the header once, and we only change the
+     * payload afterwards. */
+    CFE_MSG_Init(CFE_MSG_PTR(BLACKBOX_Data.HkTlm.TelemetryHeader),
+                 CFE_SB_ValueToMsgId(BLACKBOX_HK_TLM_MID),
+                 sizeof(BLACKBOX_Data.HkTlm));
+
+    /* (8.9) Commands from the ground, and the "send your housekeeping" ask. */
+    status = BLACKBOX_Subscribe(BLACKBOX_CMD_MID, BLACKBOX_DEFAULT_MSG_LIMIT);
+    if (status == CFE_SUCCESS)
+    {
+        status = BLACKBOX_Subscribe(BLACKBOX_SEND_HK_MID, BLACKBOX_DEFAULT_MSG_LIMIT);
     }
 
     /* (5.1) Ask the Software Bus to copy every long-format event into our
      * pipe. Nobody has to change: the apps keep calling CFE_EVS_SendEvent
      * and have no idea we are listening. */
-    status = CFE_SB_Subscribe(CFE_SB_ValueToMsgId(CFE_EVS_LONG_EVENT_MSG_MID), BLACKBOX_Data.Pipe);
+    if (status == CFE_SUCCESS)
+    {
+        status = BLACKBOX_Subscribe(CFE_EVS_LONG_EVENT_MSG_MID, BLACKBOX_DEFAULT_MSG_LIMIT);
+    }
     if (status != CFE_SUCCESS)
     {
-        CFE_EVS_SendEvent(BLACKBOX_SUB_ERR_EID,
-                          CFE_EVS_EventType_ERROR,
-                          "Black Box: cannot subscribe, 0x%08lX",
-                          (unsigned long)status);
         return status;
     }
 
@@ -80,11 +125,36 @@ static void BLACKBOX_Decode(const CFE_SB_Buffer_t *buf, BLACKBOX_Record_t *rec)
     strncpy(rec->Text, evt->Payload.Message, sizeof(rec->Text) - 1);
 }
 
+/* (8.10) One pipe now carries two kinds of traffic. The message ID tells
+ * them apart: events are recorded, everything else is an order. Splitting
+ * this out of the main loop keeps both short (Power of 10 rule 4, JPL rule
+ * 25: a function should fit on one printed page, about 60 lines). */
+static void BLACKBOX_HandleMessage(const CFE_SB_Buffer_t *buf)
+{
+    CFE_SB_MsgId_t    id = CFE_SB_INVALID_MSG_ID;
+    BLACKBOX_Record_t rec;
+
+    if (CFE_MSG_GetMsgId(&buf->Msg, &id) != CFE_SUCCESS)
+    {
+        BLACKBOX_Data.ErrorCounter++;
+        return;
+    }
+
+    if (CFE_SB_MsgIdToValue(id) != CFE_EVS_LONG_EVENT_MSG_MID)
+    {
+        BLACKBOX_ProcessCommand(buf);
+        return;
+    }
+
+    BLACKBOX_Decode(buf, &rec);
+    BLACKBOX_Data.EventsSeen++;
+    (void)BLACKBOX_LIB_Add(&rec);
+}
+
 void BLACKBOX_AppMain(void)
 {
-    CFE_SB_Buffer_t  *buf;
-    BLACKBOX_Record_t rec;
-    int32             status;
+    CFE_SB_Buffer_t *buf;
+    int32            status;
 
     if (BLACKBOX_Init() != CFE_SUCCESS)
     {
@@ -108,10 +178,7 @@ void BLACKBOX_AppMain(void)
          * loop into a busy loop that never sleeps. (Power of 10 rule 7) */
         if (status == CFE_SUCCESS)
         {
-            BLACKBOX_Decode(buf, &rec);
-
-            /* (7.1) The app no longer owns the memory. It only hands records over. */
-            (void)BLACKBOX_LIB_Add(&rec); /* (7.2) result unused for now: JPL rule 14 wants that said out loud */
+            BLACKBOX_HandleMessage(buf);
         }
         else if (status != CFE_SB_TIME_OUT)
         {
