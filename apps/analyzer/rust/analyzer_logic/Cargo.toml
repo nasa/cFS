@@ -1,0 +1,8 @@
+[package]
+name = "analyzer_logic"
+version = "0.1.0"
+edition = "2021"
+
+# (D11.4) Plain Rust with no extern blocks, so it builds, runs and tests on
+# any computer. Nothing in here can call into cFS, which is exactly why the
+# rules for finding trouble are safe to test on a laptop.

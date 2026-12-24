@@ -1,0 +1,11 @@
+[package]
+name = "bbdump"
+version = "0.1.0"
+edition = "2021"
+
+# (D11.7) The ground tool uses the same crate as the flight code, so the
+# record layout and the analysis rules exist in exactly one place. A dump
+# that disagrees with the spacecraft about what a record is would be worse
+# than no dump.
+[dependencies]
+analyzer_logic = { path = "../analyzer_logic" }

@@ -88,6 +88,13 @@ SET(SPACECRAFT_ID 0x42)
 # Example:
 list(APPEND MISSION_GLOBAL_APPLIST sample_app sample_lib)
 
+# (1.5) Our own things. A plain folder under libs/ is all cFS needs to find it.
+list(APPEND MISSION_GLOBAL_APPLIST blackbox_lib)
+list(APPEND MISSION_GLOBAL_APPLIST blackbox)
+
+# (D1.13) Part D: the analyzer, which will be half Rust.
+list(APPEND MISSION_GLOBAL_APPLIST analyzer)
+
 LIST(APPEND MISSION_GLOBAL_APPLIST cf)
 LIST(APPEND MISSION_GLOBAL_APPLIST hs)
 LIST(APPEND MISSION_GLOBAL_APPLIST md)

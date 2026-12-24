@@ -1,0 +1,1 @@
+add_cfe_coverage_stubs(blackbox_lib blackbox_lib_stubs.c)
