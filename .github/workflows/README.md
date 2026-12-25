@@ -15,6 +15,7 @@ in another workflow. See each linked file for its inputs, defaults, and triggers
 | [CodeQL analysis](./codeql-reusable.yml) | Runs CodeQL on the configured cFS bundle or component. |
 | [Format check](./format-check.yml) | Runs clang-format and, for pull requests, checks commit messages and issue references. |
 | [MCDC analysis](./mcdc-reusable.yml) | Builds and runs tests to measure modified condition/decision coverage. |
+| [Snapshot module](./snapshot-module-reusable.yml) | Merges a component's development branch into an integration branch, applies optional version numbers, and opens a pull request when one does not already exist. |
 | [Static analysis](./static-analysis-reusable.yml) | Runs Cppcheck on the configured source. |
 | [Unit tests and coverage](./unit-test-coverage-reusable.yml) | Runs component unit tests and checks configured coverage thresholds. |
 
@@ -28,6 +29,7 @@ flowchart TD
     qemu["QEMU build and test"] --> multitarget["Build and test cFS targets"]
     codeql["Bundle CodeQL"] --> reusableCodeQL["CodeQL analysis"]
     mcdc["Bundle MCDC"] --> reusableMCDC["MCDC analysis"]
+    snapshot["Snapshot cFS module"] --> reusableSnapshot["Snapshot module"]
     project["Add issue or pull request to project"] --> reusableProject["Add to project"]
 ```
 
@@ -42,5 +44,6 @@ flowchart TD
 | [Format check](./format-check.yml) | Runs directly for configured pull requests and manual dispatch, and can also be reused. |
 | [Build COSMOS gem](./cosmos-gem.yml) | Packages the cFS COSMOS plugin. |
 | [Changelog](./changelog.yml) | Generates a changelog on manual dispatch. |
+| [Snapshot cFS module](./snapshot-module.yml) | Runs the reusable snapshot workflow on manual dispatch. |
 | [Update wiki](./cfs-wiki.yml) | Generates and archives configuration control board agenda material. |
 | [Update cFS bundle](./update-bundle.yml) | Checks for submodule updates on a schedule or on manual dispatch. |
